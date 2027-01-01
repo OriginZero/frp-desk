@@ -2,6 +2,68 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    Auto,
+    ZhCn,
+    EnUs,
+}
+
+impl Language {
+    pub const ALL: [Language; 3] = [Self::Auto, Self::ZhCn, Self::EnUs];
+
+    /// Resolve a user preference against OS preferred language tags (e.g. `["zh-CN", "en-US"]`).
+    pub fn resolve<S: AsRef<str>>(self, preferred_tags: &[S]) -> ResolvedLanguage {
+        match self {
+            Self::ZhCn => ResolvedLanguage::ZhCn,
+            Self::EnUs => ResolvedLanguage::EnUs,
+            Self::Auto => detect_language_from_tags(preferred_tags),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResolvedLanguage {
+    #[default]
+    ZhCn,
+    EnUs,
+}
+
+impl ResolvedLanguage {
+    pub fn bcp47(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::EnUs => "en-US",
+        }
+    }
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::ZhCn => "简体中文",
+            Self::EnUs => "English",
+        }
+    }
+}
+
+/// Detect the best supported language from an ordered list of BCP 47 / POSIX locale tags.
+pub fn detect_language_from_tags<S: AsRef<str>>(tags: &[S]) -> ResolvedLanguage {
+    for tag in tags {
+        let norm = tag.as_ref().trim().to_ascii_lowercase().replace('_', "-");
+        if norm.is_empty() || norm == "c" || norm == "posix" {
+            continue;
+        }
+        if norm == "zh" || norm.starts_with("zh-") {
+            return ResolvedLanguage::ZhCn;
+        }
+        if norm == "en" || norm.starts_with("en-") {
+            return ResolvedLanguage::EnUs;
+        }
+    }
+    ResolvedLanguage::EnUs
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
     #[default]
@@ -464,6 +526,8 @@ impl InstanceConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub version: u32,
+    #[serde(default)]
+    pub language: Language,
     pub theme_mode: ThemeMode,
     pub accent: AccentPreset,
     pub close_to_tray: bool,
@@ -498,6 +562,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             version: 1,
+            language: Language::Auto,
             theme_mode: ThemeMode::System,
             accent: AccentPreset::Indigo,
             close_to_tray: true,
@@ -562,4 +627,43 @@ fn sample_demo_instance() -> InstanceConfig {
 
     inst.proxies = vec![ssh, web, rd, private_db];
     inst
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_language_from_locale_tags() {
+        assert_eq!(
+            detect_language_from_tags(&["zh-CN"]),
+            ResolvedLanguage::ZhCn
+        );
+        assert_eq!(
+            detect_language_from_tags(&["zh_TW.UTF-8"]),
+            ResolvedLanguage::ZhCn
+        );
+        assert_eq!(
+            detect_language_from_tags(&["zh-Hans-SG", "en-US"]),
+            ResolvedLanguage::ZhCn
+        );
+        assert_eq!(
+            detect_language_from_tags(&["en-US"]),
+            ResolvedLanguage::EnUs
+        );
+        assert_eq!(
+            detect_language_from_tags(&["ja-JP", "zh-CN"]),
+            ResolvedLanguage::ZhCn
+        );
+        assert_eq!(
+            detect_language_from_tags(&["fr-FR"]),
+            ResolvedLanguage::EnUs
+        );
+        assert_eq!(
+            detect_language_from_tags::<&str>(&[]),
+            ResolvedLanguage::EnUs
+        );
+        assert_eq!(Language::ZhCn.resolve(&["en-US"]), ResolvedLanguage::ZhCn);
+        assert_eq!(Language::EnUs.resolve(&["zh-CN"]), ResolvedLanguage::EnUs);
+    }
 }

@@ -1,21 +1,26 @@
 use cpui::{IconName, Side, Sizing, Tone, Ui};
-use frp_core::{AuthMethod, ProcessState, ProxyType, TransportProtocol, generate_frpc_toml};
+use frp_core::{
+    AuthMethod, ProcessState, ProxyType, ResolvedLanguage, TransportProtocol, generate_frpc_toml,
+};
 
 use crate::app::{ActiveSheet, FrpDeskApp, InstanceTab};
+use crate::i18n;
 use crate::views::log_level_color;
-
-const INSTANCE_TABS: [(InstanceTab, &str); 5] = [
-    (InstanceTab::Basic, "基础"),
-    (InstanceTab::Server, "服务器"),
-    (InstanceTab::Transport, "传输"),
-    (InstanceTab::WebServer, "管理接口"),
-    (InstanceTab::Toml, "TOML 预览"),
-];
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     if matches!(app.sheet, ActiveSheet::None) {
         return;
     }
+
+    let lang = app.lang();
+    let s = app.s();
+    let instance_tabs = [
+        (InstanceTab::Basic, s.tab_basic),
+        (InstanceTab::Server, s.tab_server),
+        (InstanceTab::Transport, s.tab_transport),
+        (InstanceTab::WebServer, s.tab_webserver),
+        (InstanceTab::Toml, s.tab_toml),
+    ];
 
     let mut close_sheet = false;
     let mut save_instance: Option<(bool, frp_core::InstanceConfig, bool)> = None;
@@ -25,25 +30,25 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let (title, desc, width) = match &app.sheet {
         ActiveSheet::InstanceEditor { is_new, draft, .. } => (
             if *is_new {
-                "新建 FRPC 实例".to_string()
+                s.sheet_new_instance.to_string()
             } else {
-                format!("配置实例 · {}", draft.name)
+                format!("{} · {}", s.config, draft.name)
             },
-            "配置 FRPS 服务器连接、传输协议与本地管理接口".to_string(),
+            s.sheet_instance_desc.to_string(),
             520,
         ),
         ActiveSheet::ProxyEditor { is_new, draft, .. } => (
             if *is_new {
-                "新建隧道".to_string()
+                s.sheet_new_proxy.to_string()
             } else {
-                format!("编辑隧道 · {}", draft.name)
+                format!("{} · {}", s.edit, draft.name)
             },
-            "保存后若实例运行中，将自动触发热重载".to_string(),
+            s.sheet_proxy_desc.to_string(),
             460,
         ),
         ActiveSheet::InstanceLogs { instance_name, .. } => (
-            format!("实时日志 · {instance_name}"),
-            "仅显示当前实例输出，最多保留最近 2,000 行".to_string(),
+            format!("{} · {instance_name}", s.logs),
+            s.sheet_logs_desc.to_string(),
             560,
         ),
         ActiveSheet::None => return,
@@ -70,86 +75,86 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 max_days_text,
             } => {
                 ui.column().fill().gap(14).children(|ui| {
-                    ui.tabs(tab, &INSTANCE_TABS).line();
+                    ui.tabs(tab, &instance_tabs).line();
 
                     ui.scroll().w_fill().h(Sizing::FILL).children(|ui| {
                         ui.column().w_fill().gap(12).py(4).children(|ui| match tab {
                             InstanceTab::Basic => {
-                                ui.field("实例名称").children(|ui| {
+                                ui.field(s.field_instance_name).children(|ui| {
                                     ui.text_input(&mut draft.name).w_fill();
                                 });
-                                ui.field("备注说明").children(|ui| {
+                                ui.field(s.field_remark).children(|ui| {
                                     ui.text_input(&mut draft.remark)
-                                        .placeholder("可选")
+                                        .placeholder(s.optional)
                                         .w_fill();
                                 });
-                                ui.field("用户前缀（user）").children(|ui| {
+                                ui.field(s.field_user_prefix).children(|ui| {
                                     ui.text_input(&mut draft.user)
-                                        .placeholder("可选，多用户共享 FRPS 时使用")
+                                        .placeholder(s.field_user_prefix_placeholder)
                                         .w_fill();
                                 });
-                                ui.switch(&mut draft.auto_start, "随应用启动时自动连接");
-                                ui.switch(&mut draft.auto_reconnect, "异常断开时自动重连");
+                                ui.switch(&mut draft.auto_start, s.field_auto_start);
+                                ui.switch(&mut draft.auto_reconnect, s.field_auto_reconnect);
                             }
                             InstanceTab::Server => {
-                                ui.field("服务器地址（serverAddr）").children(|ui| {
+                                ui.field(s.field_server_addr).children(|ui| {
                                     ui.text_input(&mut draft.server_addr)
-                                        .placeholder("frp.example.com 或 IP")
+                                        .placeholder("frp.example.com")
                                         .w_fill();
                                 });
-                                ui.field("服务端口（serverPort）").children(|ui| {
+                                ui.field(s.field_server_port).children(|ui| {
                                     ui.text_input(port_text).placeholder("7000").w_fill();
                                 });
-                                ui.field("鉴权方式").children(|ui| {
+                                ui.field(s.field_auth_method).children(|ui| {
                                     let auths = [
-                                        (AuthMethod::Token, "Token"),
-                                        (AuthMethod::None, "无鉴权"),
+                                        (
+                                            AuthMethod::Token,
+                                            i18n::auth_method_label(AuthMethod::Token, lang),
+                                        ),
+                                        (
+                                            AuthMethod::None,
+                                            i18n::auth_method_label(AuthMethod::None, lang),
+                                        ),
                                     ];
                                     ui.select(&mut draft.auth_method, &auths).w_fill();
                                 });
                                 if draft.auth_method == AuthMethod::Token {
-                                    ui.field("鉴权 Token").children(|ui| {
+                                    ui.field(s.field_auth_token).children(|ui| {
                                         ui.text_input(&mut draft.auth_token)
-                                            .placeholder("与 FRPS 的 auth.token 保持一致")
+                                            .placeholder(s.field_auth_token_placeholder)
                                             .w_fill();
                                     });
                                 }
                             }
                             InstanceTab::Transport => {
-                                ui.field("传输协议").children(|ui| {
+                                ui.field(s.field_protocol).children(|ui| {
                                     let protos: Vec<_> = TransportProtocol::ALL
                                         .into_iter()
                                         .map(|p| (p, p.as_str().to_uppercase()))
                                         .collect();
                                     ui.select(&mut draft.transport.protocol, &protos).w_fill();
                                 });
-                                ui.field("心跳间隔（秒）").children(|ui| {
+                                ui.field(s.field_heartbeat).children(|ui| {
                                     ui.text_input(hb_text).placeholder("30").w_fill();
                                 });
-                                ui.switch(&mut draft.transport.tls_enable, "启用 TLS 加密传输");
-                                ui.switch(
-                                    &mut draft.transport.tcp_mux,
-                                    "启用 TCP 多路复用（tcpMux）",
-                                );
+                                ui.switch(&mut draft.transport.tls_enable, s.field_tls);
+                                ui.switch(&mut draft.transport.tcp_mux, s.field_tcp_mux);
                             }
                             InstanceTab::WebServer => {
-                                ui.switch(
-                                    &mut draft.web_server.enabled,
-                                    "启用本地管理接口（用于状态查询与热重载）",
-                                );
-                                ui.field("监听地址").children(|ui| {
+                                ui.switch(&mut draft.web_server.enabled, s.field_ws_enabled);
+                                ui.field(s.field_ws_addr).children(|ui| {
                                     ui.text_input(&mut draft.web_server.addr).w_fill();
                                 });
-                                ui.field("管理端口").children(|ui| {
+                                ui.field(s.field_ws_port).children(|ui| {
                                     ui.text_input(admin_port_text).placeholder("7400").w_fill();
                                 });
-                                ui.field("Basic Auth 用户名").children(|ui| {
+                                ui.field(s.field_ws_user).children(|ui| {
                                     ui.text_input(&mut draft.web_server.user).w_fill();
                                 });
-                                ui.field("Basic Auth 密码").children(|ui| {
+                                ui.field(s.field_ws_password).children(|ui| {
                                     ui.text_input(&mut draft.web_server.password).w_fill();
                                 });
-                                ui.field("日志级别").children(|ui| {
+                                ui.field(s.field_log_level).children(|ui| {
                                     let levels = [
                                         ("trace".to_string(), "trace"),
                                         ("debug".to_string(), "debug"),
@@ -159,7 +164,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                     ];
                                     ui.select(&mut draft.log.level, &levels).w_fill();
                                 });
-                                ui.field("日志保留天数").children(|ui| {
+                                ui.field(s.field_log_days).children(|ui| {
                                     ui.text_input(max_days_text).placeholder("3").w_fill();
                                 });
                             }
@@ -170,7 +175,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                     .justify_between()
                                     .items_center()
                                     .children(|ui| {
-                                        ui.text("兼容 fatedier/frp v0.6x+").text_size(12).muted();
+                                        ui.text(s.toml_compat_note).text_size(12).muted();
                                         ui.copy_button(&preview).small();
                                     });
                                 ui.column()
@@ -189,12 +194,12 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     ui.separator();
 
                     ui.row().w_fill().gap(8).justify_end().children(|ui| {
-                        if ui.button("取消").ghost().clicked() {
+                        if ui.button(s.cancel).ghost().clicked() {
                             close_sheet = true;
                         }
                         if !*is_new
                             && ui
-                                .button("保存并重载")
+                                .button(s.save_and_reload)
                                 .outline()
                                 .icon(IconName::Refresh)
                                 .clicked()
@@ -209,7 +214,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             );
                             save_instance = Some((*is_new, saved, true));
                         }
-                        if ui.button("保存").primary().icon(IconName::Check).clicked() {
+                        if ui.button(s.save).primary().icon(IconName::Check).clicked() {
                             let mut saved = draft.clone();
                             apply_instance_numbers(
                                 &mut saved,
@@ -234,70 +239,70 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 ui.column().fill().gap(14).children(|ui| {
                     ui.scroll().w_fill().h(Sizing::FILL).children(|ui| {
                         ui.column().w_fill().gap(12).py(4).children(|ui| {
-                            ui.field("隧道名称").children(|ui| {
+                            ui.field(s.field_proxy_name).children(|ui| {
                                 ui.text_input(&mut draft.name)
-                                    .placeholder("例如 ssh-home")
+                                    .placeholder(s.field_proxy_name_placeholder)
                                     .w_fill();
                             });
-                            ui.field("代理类型").children(|ui| {
+                            ui.field(s.field_proxy_type).children(|ui| {
                                 let types: Vec<_> =
                                     ProxyType::ALL.into_iter().map(|p| (p, p.label())).collect();
                                 ui.select(&mut draft.proxy_type, &types).w_fill();
                             });
-                            ui.field("本地 IP（localIP）").children(|ui| {
+                            ui.field(s.field_local_ip).children(|ui| {
                                 ui.text_input(&mut draft.local_ip)
                                     .placeholder("127.0.0.1")
                                     .w_fill();
                             });
-                            ui.field("本地端口（localPort）").children(|ui| {
+                            ui.field(s.field_local_port).children(|ui| {
                                 ui.text_input(local_port_text).placeholder("8080").w_fill();
                             });
 
                             if draft.proxy_type.uses_remote_port() {
-                                ui.field("远程端口（remotePort）").children(|ui| {
+                                ui.field(s.field_remote_port).children(|ui| {
                                     ui.text_input(remote_port_text)
-                                        .placeholder("留空则自动分配")
+                                        .placeholder(s.field_remote_port_placeholder)
                                         .w_fill();
                                 });
                             }
                             if draft.proxy_type.uses_domains() {
-                                ui.field("自定义域名（逗号分隔）").children(|ui| {
+                                ui.field(s.field_custom_domains).children(|ui| {
                                     ui.text_input(domains_text)
                                         .placeholder("app.example.com, alt.example.com")
                                         .w_fill();
                                 });
-                                ui.field("子域名（subdomain）").children(|ui| {
+                                ui.field(s.field_subdomain).children(|ui| {
                                     ui.text_input(&mut draft.subdomain)
-                                        .placeholder("可选")
+                                        .placeholder(s.optional)
                                         .w_fill();
                                 });
                             }
                             if draft.proxy_type.uses_secret_key() {
-                                ui.field("共享密钥（secretKey）").children(|ui| {
+                                ui.field(s.field_secret_key).children(|ui| {
                                     ui.text_input(&mut draft.secret_key)
-                                        .placeholder("访问者需匹配此密钥")
+                                        .placeholder(s.field_secret_key_placeholder)
                                         .w_fill();
                                 });
                             }
 
-                            ui.field("备注").children(|ui| {
+                            ui.field(s.field_remark).children(|ui| {
                                 ui.text_input(&mut draft.remark)
-                                    .placeholder("可选")
+                                    .placeholder(s.optional)
                                     .w_fill();
                             });
-                            ui.switch(&mut draft.enabled, "启用该隧道");
-                            ui.switch(&mut draft.use_encryption, "启用内容加密（useEncryption）");
-                            ui.switch(&mut draft.use_compression, "启用内容压缩（useCompression）");
+                            ui.switch(&mut draft.enabled, s.field_proxy_enabled);
+                            ui.switch(&mut draft.use_encryption, s.field_use_encryption);
+                            ui.switch(&mut draft.use_compression, s.field_use_compression);
                         });
                     });
 
                     ui.separator();
 
                     ui.row().w_fill().gap(8).justify_end().children(|ui| {
-                        if ui.button("取消").ghost().clicked() {
+                        if ui.button(s.cancel).ghost().clicked() {
                             close_sheet = true;
                         }
-                        if ui.button("保存").primary().icon(IconName::Check).clicked() {
+                        if ui.button(s.save).primary().icon(IconName::Check).clicked() {
                             let mut saved = draft.clone();
                             saved.local_port =
                                 local_port_text.trim().parse().unwrap_or(saved.local_port);
@@ -323,11 +328,15 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .justify_between()
                         .items_center()
                         .children(|ui| {
-                            ui.text(format!("共 {} 条", logs_snapshot.len()))
-                                .text_size(12)
-                                .muted();
+                            let cnt_txt = match lang {
+                                ResolvedLanguage::ZhCn => format!("共 {} 条", logs_snapshot.len()),
+                                ResolvedLanguage::EnUs => {
+                                    format!("{} line(s)", logs_snapshot.len())
+                                }
+                            };
+                            ui.text(cnt_txt).text_size(12).muted();
                             if ui
-                                .button("清空")
+                                .button(s.clear)
                                 .ghost()
                                 .small()
                                 .icon(IconName::Trash)
@@ -343,7 +352,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             .items_center()
                             .justify_center()
                             .children(|ui| {
-                                ui.empty("暂无实例日志").icon(IconName::Terminal);
+                                ui.empty(s.no_instance_logs).icon(IconName::Terminal);
                             });
                     } else {
                         ui.list(logs_snapshot.len())
@@ -392,7 +401,11 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         app.save_config();
         app.sheet_close_pending = true;
         app.sheet = ActiveSheet::None;
-        app.notify(Tone::Success, format!("已保存实例「{name}」"));
+        let msg = match lang {
+            ResolvedLanguage::ZhCn => format!("已保存实例「{name}」"),
+            ResolvedLanguage::EnUs => format!("Saved instance \"{name}\""),
+        };
+        app.notify(Tone::Success, msg);
         if should_reload && app.manager.runtime(&id).state == ProcessState::Running {
             app.reload_instance_by_id(&id);
         }
@@ -410,7 +423,11 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         app.save_config();
         app.sheet_close_pending = true;
         app.sheet = ActiveSheet::None;
-        app.notify(Tone::Success, format!("已保存隧道「{pname}」"));
+        let msg = match lang {
+            ResolvedLanguage::ZhCn => format!("已保存隧道「{pname}」"),
+            ResolvedLanguage::EnUs => format!("Saved proxy \"{pname}\""),
+        };
+        app.notify(Tone::Success, msg);
         if app.manager.runtime(&inst_id).state == ProcessState::Running {
             app.reload_instance_by_id(&inst_id);
         }

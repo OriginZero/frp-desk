@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod i18n;
 mod icon;
 mod theme;
 mod views;
@@ -27,6 +28,7 @@ fn main() -> Result<(), cpui::Error> {
     let app = FrpDeskApp::new(single);
     let (light, dark) = build_themes(app.config.accent);
     let appearance = appearance_from_mode(app.config.theme_mode);
+    let locale = i18n::cpui_locale(app.lang());
 
     let options = Options::new("FRPDesk")
         .app_id(APP_ID)
@@ -36,6 +38,7 @@ fn main() -> Result<(), cpui::Error> {
         .integrated_title_bar(true)
         .icon(app_icon(IconBadge::Idle))
         .appearance(appearance)
+        .locale(locale)
         .themes(light, dark);
 
     cpui::run_in_background(options, app)

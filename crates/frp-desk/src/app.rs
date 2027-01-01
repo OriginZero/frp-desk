@@ -9,11 +9,12 @@ use cpui_desktop::{SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use frp_core::{
     AppConfig, AppUpdateRelease, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease,
     InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel, ProbeResult, ProcessState,
-    ProxyConfig, ProxyType, UpdateCheckResult, UpdateDownloadOutcome, autostart, import_frpc_toml,
-    release, updater,
+    ProxyConfig, ProxyType, ResolvedLanguage, UpdateCheckResult, UpdateDownloadOutcome, autostart,
+    import_frpc_toml, release, updater,
 };
 
 use crate::APP_ID;
+use crate::i18n;
 use crate::icon::{IconBadge, app_icon};
 use crate::theme::{appearance_from_mode, build_themes};
 use crate::views;
@@ -100,6 +101,8 @@ pub struct FrpDeskApp {
     pub log_search: String,
 
     // Runtime UI state
+    pub active_lang: ResolvedLanguage,
+    lang_dirty: bool,
     pub probes: HashMap<String, ProbeResult>,
     pub binary_status: Option<String>,
     pub installed_frpcs: Vec<InstalledFrpc>,
@@ -169,8 +172,9 @@ impl FrpDeskApp {
         let autostart_enabled =
             autostart::is_enabled(autostart::DEFAULT_APP_NAME, autostart::DEFAULT_APP_ID);
         config.launch_at_login = autostart_enabled;
+        let active_lang = i18n::resolve(config.language);
         let mut manager = FrpManager::new(store.clone());
-        manager.push_global(LogLevel::Info, "FRPDesk 已启动，就绪");
+        manager.push_global(LogLevel::Info, i18n::tr(active_lang).app_ready_log);
 
         let installed_frpcs = release::list_installed(&store);
         let binary_status = FrpManager::resolve_binary_with_store(
@@ -196,6 +200,8 @@ impl FrpDeskApp {
             log_instance_filter: String::new(),
             log_level_filter: LogFilter::All,
             log_search: String::new(),
+            active_lang,
+            lang_dirty: false,
             probes: HashMap::new(),
             binary_status,
             installed_frpcs,
@@ -237,6 +243,20 @@ impl FrpDeskApp {
         });
     }
 
+    pub fn lang(&self) -> ResolvedLanguage {
+        self.active_lang
+    }
+
+    pub fn s(&self) -> &'static i18n::Strings {
+        i18n::tr(self.active_lang)
+    }
+
+    pub fn mark_language_dirty(&mut self) {
+        self.active_lang = i18n::resolve(self.config.language);
+        self.lang_dirty = true;
+        self.save_config();
+    }
+
     pub fn mark_theme_dirty(&mut self) {
         self.theme_dirty = true;
         self.save_config();
@@ -271,9 +291,9 @@ impl FrpDeskApp {
                 self.notify(
                     Tone::Success,
                     if enable {
-                        "已开启开机自启"
+                        self.s().toast_autostart_on
                     } else {
-                        "已关闭开机自启"
+                        self.s().toast_autostart_off
                     },
                 );
             }
@@ -348,7 +368,11 @@ impl FrpDeskApp {
         self.config.managed_frpc_version = version.to_string();
         self.save_config();
         self.refresh_binary_status();
-        self.notify(Tone::Success, format!("已切换 FRPC 内核至 v{version}"));
+        let msg = match self.active_lang {
+            ResolvedLanguage::ZhCn => format!("已切换 FRPC 内核至 v{version}"),
+            ResolvedLanguage::EnUs => format!("Switched FRPC kernel to v{version}"),
+        };
+        self.notify(Tone::Success, msg);
     }
 
     pub fn check_for_update(&mut self, waker: Waker, silent: bool) {
@@ -429,7 +453,11 @@ impl FrpDeskApp {
                     self.save_config();
                 }
                 self.refresh_binary_status();
-                self.notify(Tone::Neutral, format!("已移除 FRPC v{version}"));
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("已移除 FRPC v{version}"),
+                    ResolvedLanguage::EnUs => format!("Removed FRPC v{version}"),
+                };
+                self.notify(Tone::Neutral, msg);
             }
             Err(e) => self.notify(Tone::Danger, e),
         }
@@ -463,7 +491,11 @@ impl FrpDeskApp {
         ) {
             Ok(()) => {
                 self.probe_instance_once(&inst);
-                self.notify(Tone::Success, format!("已启动「{}」", inst.name));
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("已启动「{}」", inst.name),
+                    ResolvedLanguage::EnUs => format!("Started \"{}\"", inst.name),
+                };
+                self.notify(Tone::Success, msg);
             }
             Err(e) => self.notify(Tone::Danger, e),
         }
@@ -480,7 +512,11 @@ impl FrpDeskApp {
             return;
         };
         self.manager.stop_instance(id, &name);
-        self.notify(Tone::Neutral, format!("已停止「{name}」"));
+        let msg = match self.active_lang {
+            ResolvedLanguage::ZhCn => format!("已停止「{name}」"),
+            ResolvedLanguage::EnUs => format!("Stopped \"{name}\""),
+        };
+        self.notify(Tone::Neutral, msg);
     }
 
     pub fn start_all(&mut self) {
@@ -503,7 +539,11 @@ impl FrpDeskApp {
             }
         }
         if started > 0 {
-            self.notify(Tone::Success, format!("已启动 {started} 个实例"));
+            let msg = match self.active_lang {
+                ResolvedLanguage::ZhCn => format!("已启动 {started} 个实例"),
+                ResolvedLanguage::EnUs => format!("Started {started} instance(s)"),
+            };
+            self.notify(Tone::Success, msg);
         } else if let Some(err) = last_err {
             self.notify(Tone::Danger, err);
         }
@@ -511,7 +551,7 @@ impl FrpDeskApp {
 
     pub fn stop_all(&mut self) {
         self.manager.stop_all();
-        self.notify(Tone::Neutral, "已停止全部实例");
+        self.notify(Tone::Neutral, self.s().toast_all_stopped);
     }
 
     pub fn reload_instance_by_id(&mut self, id: &str) {
@@ -523,7 +563,7 @@ impl FrpDeskApp {
 
     pub fn open_new_instance_sheet(&mut self) {
         let admin_port = self.config.next_admin_port();
-        let draft = InstanceConfig::new("新建服务器", "127.0.0.1", 7000, admin_port);
+        let draft = InstanceConfig::new(self.s().new_server_default, "127.0.0.1", 7000, admin_port);
         let port_text = draft.server_port.to_string();
         let admin_port_text = draft.web_server.port.to_string();
         let hb_text = draft.transport.heartbeat_interval.to_string();
@@ -611,14 +651,18 @@ impl FrpDeskApp {
         let content = match fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) => {
-                self.notify(Tone::Danger, format!("读取文件失败: {e}"));
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("读取文件失败: {e}"),
+                    ResolvedLanguage::EnUs => format!("Failed to read file: {e}"),
+                };
+                self.notify(Tone::Danger, msg);
                 return;
             }
         };
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("导入配置")
+            .unwrap_or(self.s().imported_profile_default)
             .to_string();
         match import_frpc_toml(stem, &content, self.config.next_admin_port()) {
             Ok(inst) => {
@@ -626,7 +670,11 @@ impl FrpDeskApp {
                 let name = inst.name.clone();
                 self.config.instances.push(inst);
                 self.save_config();
-                self.notify(Tone::Success, format!("已导入「{name}」({count} 条代理)"));
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("已导入「{name}」({count} 条代理)"),
+                    ResolvedLanguage::EnUs => format!("Imported \"{name}\" ({count} proxies)"),
+                };
+                self.notify(Tone::Success, msg);
             }
             Err(e) => self.notify(Tone::Danger, e),
         }
@@ -649,8 +697,14 @@ impl FrpDeskApp {
             ));
         }
         match fs::write(path, out) {
-            Ok(()) => self.notify(Tone::Success, "日志已导出"),
-            Err(e) => self.notify(Tone::Danger, format!("导出日志失败: {e}")),
+            Ok(()) => self.notify(Tone::Success, self.s().toast_logs_exported),
+            Err(e) => {
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("导出日志失败: {e}"),
+                    ResolvedLanguage::EnUs => format!("Failed to export logs: {e}"),
+                };
+                self.notify(Tone::Danger, msg);
+            }
         }
     }
 
@@ -662,8 +716,8 @@ impl FrpDeskApp {
             }
             if let Ok(tray) = Tray::new(APP_ID, &app_icon(IconBadge::Idle)) {
                 tray.wake_with(waker);
-                tray.set_tooltip("FRPDesk — 未运行");
-                tray.set_menu(&build_tray_menu(0));
+                tray.set_tooltip(&format!("FRPDesk — {}", self.s().tray_idle));
+                tray.set_menu(&build_tray_menu(0, self.active_lang));
                 self.tray = Some(tray);
             }
         }
@@ -679,11 +733,23 @@ impl FrpDeskApp {
         };
 
         if let Some(tray) = &self.tray
-            && (badge != self.last_icon_badge || running != self.last_running_count)
+            && (badge != self.last_icon_badge
+                || running != self.last_running_count
+                || self.lang_dirty)
         {
             tray.set_icon(&app_icon(badge));
-            tray.set_tooltip(&format!("FRPDesk — {running} 个实例运行中"));
-            tray.set_menu(&build_tray_menu(running));
+            let tip = match self.active_lang {
+                ResolvedLanguage::ZhCn if running > 0 => {
+                    format!("FRPDesk — {running} 个实例运行中")
+                }
+                ResolvedLanguage::ZhCn => format!("FRPDesk — {}", self.s().tray_idle),
+                ResolvedLanguage::EnUs if running > 0 => {
+                    format!("FRPDesk — {running} running")
+                }
+                ResolvedLanguage::EnUs => format!("FRPDesk — {}", self.s().tray_idle),
+            };
+            tray.set_tooltip(&tip);
+            tray.set_menu(&build_tray_menu(running, self.active_lang));
             self.last_icon_badge = badge;
             self.last_running_count = running;
         }
@@ -711,7 +777,13 @@ impl FrpDeskApp {
                             }
                             let count = list.len();
                             self.available_releases = list;
-                            self.notify(Tone::Success, format!("已获取 {count} 个可用 FRPC 版本"));
+                            let msg = match self.active_lang {
+                                ResolvedLanguage::ZhCn => {
+                                    format!("已获取 {count} 个可用 FRPC 版本")
+                                }
+                                ResolvedLanguage::EnUs => format!("Loaded {count} FRPC release(s)"),
+                            };
+                            self.notify(Tone::Success, msg);
                         }
                         Err(err) => {
                             self.release_error = Some(err.clone());
@@ -735,15 +807,30 @@ impl FrpDeskApp {
                             self.config.managed_frpc_version = version.clone();
                             self.save_config();
                             self.refresh_binary_status();
-                            let verify_note = if outcome.sha256_verified {
-                                "（SHA-256 已校验）"
-                            } else {
-                                "（无官方校验文件）"
+                            let msg = match self.active_lang {
+                                ResolvedLanguage::ZhCn => {
+                                    let verify = if outcome.sha256_verified {
+                                        "（SHA-256 已校验）"
+                                    } else {
+                                        "（无官方校验文件）"
+                                    };
+                                    format!(
+                                        "已通过 {} 下载并启用 FRPC v{version}{verify}",
+                                        outcome.source_label
+                                    )
+                                }
+                                ResolvedLanguage::EnUs => {
+                                    let verify = if outcome.sha256_verified {
+                                        " (SHA-256 verified)"
+                                    } else {
+                                        " (no checksum file)"
+                                    };
+                                    format!(
+                                        "Downloaded & activated FRPC v{version} via {}{verify}",
+                                        outcome.source_label
+                                    )
+                                }
                             };
-                            let msg = format!(
-                                "已通过 {} 下载并启用 FRPC v{version}{verify_note}",
-                                outcome.source_label
-                            );
                             self.manager.push_global(LogLevel::Info, msg.clone());
                             self.notify(Tone::Success, msg);
                         }
@@ -776,29 +863,32 @@ impl FrpDeskApp {
                             if let Some(latest) = res.latest {
                                 let ver = latest.version.clone();
                                 self.available_update = Some(latest);
-                                if !silent || self.config.notify_updates {
-                                    self.notify(
-                                        Tone::Accent,
-                                        format!(
-                                            "发现新版本 FRPDesk v{ver}（来源：{}）",
-                                            res.source_label
-                                        ),
-                                    );
-                                }
-                                self.manager.push_global(
-                                    LogLevel::Info,
-                                    format!(
+                                let msg = match self.active_lang {
+                                    ResolvedLanguage::ZhCn => format!(
                                         "发现新版本 FRPDesk v{ver}（来源：{}）",
                                         res.source_label
                                     ),
-                                );
+                                    ResolvedLanguage::EnUs => format!(
+                                        "New version FRPDesk v{ver} available via {}",
+                                        res.source_label
+                                    ),
+                                };
+                                if !silent || self.config.notify_updates {
+                                    self.notify(Tone::Accent, msg.clone());
+                                }
+                                self.manager.push_global(LogLevel::Info, msg);
                             } else {
                                 self.available_update = None;
                                 if !silent {
-                                    self.notify(
-                                        Tone::Success,
-                                        format!("已是最新版本 v{}", res.current_version),
-                                    );
+                                    let msg = match self.active_lang {
+                                        ResolvedLanguage::ZhCn => {
+                                            format!("已是最新版本 v{}", res.current_version)
+                                        }
+                                        ResolvedLanguage::EnUs => {
+                                            format!("Up to date (v{})", res.current_version)
+                                        }
+                                    };
+                                    self.notify(Tone::Success, msg);
                                 }
                             }
                         }
@@ -824,15 +914,30 @@ impl FrpDeskApp {
                     self.update_rx = None;
                     match result {
                         Ok(outcome) => {
-                            let verify_note = if outcome.sha256_verified {
-                                "（SHA-256 已校验）"
-                            } else {
-                                "（无校验文件）"
+                            let msg = match self.active_lang {
+                                ResolvedLanguage::ZhCn => {
+                                    let verify = if outcome.sha256_verified {
+                                        "（SHA-256 已校验）"
+                                    } else {
+                                        "（无校验文件）"
+                                    };
+                                    format!(
+                                        "已通过 {} 下载更新包 v{version}{verify}，请点击「打开安装包」安装",
+                                        outcome.source_label
+                                    )
+                                }
+                                ResolvedLanguage::EnUs => {
+                                    let verify = if outcome.sha256_verified {
+                                        " (SHA-256 verified)"
+                                    } else {
+                                        " (no checksum file)"
+                                    };
+                                    format!(
+                                        "Downloaded update v{version} via {}{verify}. Click Open Installer to install.",
+                                        outcome.source_label
+                                    )
+                                }
                             };
-                            let msg = format!(
-                                "已通过 {} 下载更新包 v{version}{verify_note}，请点击「打开安装包」安装",
-                                outcome.source_label
-                            );
                             self.downloaded_update_path = Some(outcome.path);
                             self.manager.push_global(LogLevel::Info, msg.clone());
                             self.notify(Tone::Success, msg);
@@ -891,12 +996,31 @@ impl FrpDeskApp {
 
 impl App for FrpDeskApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        // Apply theme updates cleanly when user switches mode or accent.
+        // Apply theme & locale updates cleanly when changed in Settings.
         if self.theme_dirty {
             self.theme_dirty = false;
             let (light, dark) = build_themes(self.config.accent);
             ui.set_themes(light, dark);
             ui.set_appearance(appearance_from_mode(self.config.theme_mode));
+        }
+        if self.lang_dirty {
+            self.lang_dirty = false;
+            ui.set_locale(i18n::cpui_locale(self.active_lang));
+            if let Some(tray) = &self.tray {
+                let running = self.manager.running_count();
+                let tip = match self.active_lang {
+                    ResolvedLanguage::ZhCn if running > 0 => {
+                        format!("FRPDesk — {running} 个实例运行中")
+                    }
+                    ResolvedLanguage::ZhCn => format!("FRPDesk — {}", self.s().tray_idle),
+                    ResolvedLanguage::EnUs if running > 0 => {
+                        format!("FRPDesk — {running} running")
+                    }
+                    ResolvedLanguage::EnUs => format!("FRPDesk — {}", self.s().tray_idle),
+                };
+                tray.set_tooltip(&tip);
+                tray.set_menu(&build_tray_menu(running, self.active_lang));
+            }
         }
 
         // Handle pending sheet open / close requests.
@@ -923,7 +1047,7 @@ impl App for FrpDeskApp {
             self.config.frpc_binary_path = path.display().to_string();
             self.save_config();
             self.refresh_binary_status();
-            self.notify(Tone::Success, "已更新 FRPC 路径");
+            self.notify(Tone::Success, self.s().toast_frpc_path_updated);
         }
         if let Some(paths) = ui
             .file_dialog_result("export-logs")
@@ -950,17 +1074,26 @@ impl App for FrpDeskApp {
             ui.open_dialog("confirm-del-instance");
         }
         if let Some((id, name)) = self.pending_delete_instance.clone() {
+            let s = self.s();
+            let title = match self.active_lang {
+                ResolvedLanguage::ZhCn => format!("删除实例「{name}」？"),
+                ResolvedLanguage::EnUs => format!("Delete instance \"{name}\"?"),
+            };
             let dlg = ui
-                .alert_dialog("confirm-del-instance", format!("删除实例「{name}」？"))
-                .description("该实例下的所有隧道配置也会一并移除，此操作无法撤销。")
-                .confirm("删除")
+                .alert_dialog("confirm-del-instance", title)
+                .description(s.del_instance_desc)
+                .confirm(s.delete)
                 .danger();
             if dlg.confirmed() {
                 self.manager.stop_instance(&id, &name);
                 self.config.instances.retain(|i| i.id != id);
                 self.save_config();
                 self.pending_delete_instance = None;
-                self.notify(Tone::Neutral, format!("已删除实例「{name}」"));
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("已删除实例「{name}」"),
+                    ResolvedLanguage::EnUs => format!("Deleted instance \"{name}\""),
+                };
+                self.notify(Tone::Neutral, msg);
             } else if ui.dialog_dismissed("confirm-del-instance") {
                 self.pending_delete_instance = None;
             }
@@ -970,10 +1103,15 @@ impl App for FrpDeskApp {
             ui.open_dialog("confirm-del-proxy");
         }
         if let Some((inst_id, proxy_id, proxy_name)) = self.pending_delete_proxy.clone() {
+            let s = self.s();
+            let title = match self.active_lang {
+                ResolvedLanguage::ZhCn => format!("删除隧道「{proxy_name}」？"),
+                ResolvedLanguage::EnUs => format!("Delete proxy \"{proxy_name}\"?"),
+            };
             let dlg = ui
-                .alert_dialog("confirm-del-proxy", format!("删除隧道「{proxy_name}」？"))
-                .description("删除后如实例正在运行，需要热重载或重启实例生效。")
-                .confirm("删除")
+                .alert_dialog("confirm-del-proxy", title)
+                .description(s.del_proxy_desc)
+                .confirm(s.delete)
                 .danger();
             if dlg.confirmed() {
                 if let Some(inst) = self.config.instances.iter_mut().find(|i| i.id == inst_id) {
@@ -981,7 +1119,11 @@ impl App for FrpDeskApp {
                 }
                 self.save_config();
                 self.pending_delete_proxy = None;
-                self.notify(Tone::Neutral, format!("已删除隧道「{proxy_name}」"));
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("已删除隧道「{proxy_name}」"),
+                    ResolvedLanguage::EnUs => format!("Deleted proxy \"{proxy_name}\""),
+                };
+                self.notify(Tone::Neutral, msg);
             } else if ui.dialog_dismissed("confirm-del-proxy") {
                 self.pending_delete_proxy = None;
             }
@@ -1075,17 +1217,21 @@ impl App for FrpDeskApp {
     }
 }
 
-fn build_tray_menu(running: usize) -> TrayMenu {
-    let status = if running > 0 {
-        format!("运行中：{running} 个实例")
-    } else {
-        "未运行".to_string()
+fn build_tray_menu(running: usize, lang: ResolvedLanguage) -> TrayMenu {
+    let s = i18n::tr(lang);
+    let open_label = match lang {
+        ResolvedLanguage::ZhCn if running > 0 => {
+            format!("打开 FRPDesk（运行中：{running} 个实例）")
+        }
+        ResolvedLanguage::ZhCn => "打开 FRPDesk（未运行）".to_string(),
+        ResolvedLanguage::EnUs if running > 0 => format!("Open FRPDesk ({running} running)"),
+        ResolvedLanguage::EnUs => "Open FRPDesk (Stopped)".to_string(),
     };
     TrayMenu::new()
-        .item(TrayItem::new("open", format!("打开 FRPDesk（{status}）")))
+        .item(TrayItem::new("open", open_label))
         .separator()
-        .item(TrayItem::new("start_all", "全部启动"))
-        .item(TrayItem::new("stop_all", "全部停止"))
+        .item(TrayItem::new("start_all", s.start_all))
+        .item(TrayItem::new("stop_all", s.stop_all))
         .separator()
-        .item(TrayItem::new("quit", "退出"))
+        .item(TrayItem::new("quit", s.quit))
 }

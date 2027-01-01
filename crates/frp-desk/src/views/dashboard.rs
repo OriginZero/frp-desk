@@ -1,11 +1,14 @@
 use cpui::{IconName, Tone, Ui};
-use frp_core::ProcessState;
+use frp_core::{ProcessState, ResolvedLanguage};
 
 use crate::app::{FrpDeskApp, InstanceTab, NavPage};
+use crate::i18n;
 use crate::views::{state_color, state_tone};
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let lang = app.lang();
+    let s = app.s();
     let running = app.manager.running_count();
     let total_inst = app.config.instances.len();
     let enabled_proxies = app.config.total_enabled_proxies();
@@ -78,24 +81,30 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         ui.column().gap(4).children(|ui| {
                             ui.row().gap(8).items_center().children(|ui| {
                                 ui.heading(if running > 0 {
-                                    "隧道服务运行中"
+                                    s.svc_running
                                 } else {
-                                    "隧道服务未启动"
+                                    s.svc_stopped
                                 })
                                 .text_size(18)
                                 .font_semibold();
                                 if errors > 0 {
-                                    ui.badge(format!("{errors} 个异常")).danger();
+                                    let lbl = match lang {
+                                        ResolvedLanguage::ZhCn => format!("{errors} 个异常"),
+                                        ResolvedLanguage::EnUs => format!("{errors} error(s)"),
+                                    };
+                                    ui.badge(lbl).danger();
                                 } else if running > 0 {
-                                    ui.badge("正常").success();
+                                    ui.badge(s.ok).success();
                                 } else {
-                                    ui.badge("待机");
+                                    ui.badge(s.standby);
                                 }
                             });
                             let sub = match &app.binary_status {
-                                Some(path) => format!("FRPC 内核：{path}"),
-                                None => "未检测到 FRPC 可执行文件，请在「设置」中指定或加入 PATH"
-                                    .to_string(),
+                                Some(path) => match lang {
+                                    ResolvedLanguage::ZhCn => format!("FRPC 内核：{path}"),
+                                    ResolvedLanguage::EnUs => format!("FRPC binary: {path}"),
+                                },
+                                None => s.frpc_not_found_hint.to_string(),
                             };
                             ui.text(sub).text_size(12).muted().truncate();
                         });
@@ -104,7 +113,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     ui.row().gap(8).items_center().children(|ui| {
                         if running > 0 {
                             if ui
-                                .button("全部停止")
+                                .button(s.stop_all)
                                 .danger()
                                 .icon(IconName::Stop)
                                 .clicked()
@@ -112,7 +121,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 app.stop_all();
                             }
                         } else if ui
-                            .button("一键启动")
+                            .button(s.start_now)
                             .primary()
                             .icon(IconName::Play)
                             .clicked()
@@ -126,9 +135,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
             ui.grid(190).w_fill().gap(14).children(|ui| {
                 stat_card(
                     ui,
-                    "运行实例",
+                    s.kpi_instances,
                     format!("{running} / {total_inst}"),
-                    "FRPS 服务器节点",
+                    s.kpi_instances_hint,
                     if running > 0 {
                         Tone::Success
                     } else {
@@ -137,16 +146,16 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 );
                 stat_card(
                     ui,
-                    "启用隧道",
+                    s.kpi_proxies,
                     format!("{enabled_proxies} / {total_proxies}"),
-                    "已勾选激活规则",
+                    s.kpi_proxies_hint,
                     Tone::Accent,
                 );
                 stat_card(
                     ui,
-                    "异常告警",
+                    s.kpi_errors,
                     errors.to_string(),
-                    "连接失败或进程错误",
+                    s.kpi_errors_hint,
                     if errors > 0 {
                         Tone::Danger
                     } else {
@@ -155,9 +164,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 );
                 stat_card(
                     ui,
-                    "平均探测",
+                    s.kpi_latency,
                     avg_latency,
-                    "本地端口 TCP 延迟",
+                    s.kpi_latency_hint,
                     Tone::Neutral,
                 );
             });
@@ -168,10 +177,12 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 .items_center()
                 .justify_between()
                 .children(|ui| {
-                    ui.heading("实例总览").text_size(15).font_semibold();
+                    ui.heading(s.instance_overview)
+                        .text_size(15)
+                        .font_semibold();
                     ui.row().gap(8).children(|ui| {
                         if ui
-                            .button("管理配置")
+                            .button(s.manage_profiles)
                             .ghost()
                             .small()
                             .icon_end(IconName::ChevronRight)
@@ -192,11 +203,11 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     .items_center()
                     .gap(10)
                     .children(|ui| {
-                        ui.empty("还没有 FRPC 配置")
+                        ui.empty(s.no_frpc_profiles)
                             .icon(IconName::Server)
-                            .description("创建一个服务器配置，或直接导入现有的 frpc.toml。");
+                            .description(s.no_frpc_profiles_desc);
                         if ui
-                            .button("新建配置")
+                            .button(s.new_profile)
                             .primary()
                             .icon(IconName::Plus)
                             .clicked()
@@ -230,7 +241,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                     .font_semibold()
                                                     .truncate();
                                             });
-                                            ui.badge(rt.state.label()).tone(state_tone(rt.state));
+                                            ui.badge(i18n::process_state_label(rt.state, lang))
+                                                .tone(state_tone(rt.state));
                                         },
                                     );
 
@@ -245,16 +257,23 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         .mono()
                                         .muted()
                                         .truncate();
-                                        ui.text(format!(
-                                            "隧道 {} 条启用 / {} 条总计{}",
-                                            inst.enabled_proxy_count(),
-                                            inst.proxies.len(),
-                                            rt.pid
-                                                .map(|p| format!(" · PID {p}"))
-                                                .unwrap_or_default()
-                                        ))
-                                        .text_size(12)
-                                        .muted();
+                                        let pid_str = rt
+                                            .pid
+                                            .map(|p| format!(" · PID {p}"))
+                                            .unwrap_or_default();
+                                        let summary = match lang {
+                                            ResolvedLanguage::ZhCn => format!(
+                                                "隧道 {} 条启用 / {} 条总计{pid_str}",
+                                                inst.enabled_proxy_count(),
+                                                inst.proxies.len()
+                                            ),
+                                            ResolvedLanguage::EnUs => format!(
+                                                "{} / {} proxies enabled{pid_str}",
+                                                inst.enabled_proxy_count(),
+                                                inst.proxies.len()
+                                            ),
+                                        };
+                                        ui.text(summary).text_size(12).muted();
                                     });
 
                                     if let Some(err) = &rt.last_error {
@@ -264,7 +283,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                     ui.row().w_fill().gap(6).items_center().children(|ui| {
                                         if is_running {
                                             if ui
-                                                .button("停止")
+                                                .button(s.stop)
                                                 .outline()
                                                 .small()
                                                 .icon(IconName::Stop)
@@ -273,7 +292,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 app.stop_instance_by_id(&inst.id);
                                             }
                                             if ui
-                                                .button("重载")
+                                                .button(s.reload)
                                                 .ghost()
                                                 .small()
                                                 .icon(IconName::Refresh)
@@ -282,7 +301,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 app.reload_instance_by_id(&inst.id);
                                             }
                                         } else if ui
-                                            .button("启动")
+                                            .button(s.start)
                                             .primary()
                                             .small()
                                             .icon(IconName::Play)
@@ -292,7 +311,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         }
                                         ui.spacer();
                                         if ui
-                                            .button("日志")
+                                            .button(s.logs)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Terminal)
@@ -301,7 +320,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             app.open_instance_logs_sheet(&inst.id);
                                         }
                                         if ui
-                                            .button("配置")
+                                            .button(s.config)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Edit)

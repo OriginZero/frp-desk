@@ -83,36 +83,37 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         });
                     ui.column().gap(1).children(|ui| {
                         ui.heading("FRPDesk").text_size(16).font_bold();
-                        ui.text("FRPC 跨平台客户端").text_size(11).muted();
+                        ui.text(app.s().app_subtitle).text_size(11).muted();
                     });
                 });
 
             ui.separator();
 
             // Navigation items
-            ui.sidebar_label("导航");
-            ui.sidebar_item(&mut app.page, NavPage::Dashboard, "概览")
+            let s = app.s();
+            ui.sidebar_label(s.nav_label);
+            ui.sidebar_item(&mut app.page, NavPage::Dashboard, s.nav_dashboard)
                 .icon(IconName::Home);
-            ui.sidebar_item(&mut app.page, NavPage::Profiles, "配置")
+            ui.sidebar_item(&mut app.page, NavPage::Profiles, s.nav_profiles)
                 .icon(IconName::Server)
                 .badge(total_instances);
-            ui.sidebar_item(&mut app.page, NavPage::Proxies, "隧道")
+            ui.sidebar_item(&mut app.page, NavPage::Proxies, s.nav_proxies)
                 .icon(IconName::Globe)
                 .badge(app.config.total_enabled_proxies());
             if error_count > 0 {
-                ui.sidebar_item(&mut app.page, NavPage::Logs, "日志")
+                ui.sidebar_item(&mut app.page, NavPage::Logs, s.nav_logs)
                     .icon(IconName::Terminal)
-                    .badge(format!("{error_count} 告警"));
+                    .badge(format!("{error_count} {}", s.alerts_suffix));
             } else {
-                ui.sidebar_item(&mut app.page, NavPage::Logs, "日志")
+                ui.sidebar_item(&mut app.page, NavPage::Logs, s.nav_logs)
                     .icon(IconName::Terminal);
             }
             if app.available_update.is_some() {
-                ui.sidebar_item(&mut app.page, NavPage::Settings, "设置")
+                ui.sidebar_item(&mut app.page, NavPage::Settings, s.nav_settings)
                     .icon(IconName::Settings)
-                    .badge("新版本");
+                    .badge(s.new_version_badge);
             } else {
-                ui.sidebar_item(&mut app.page, NavPage::Settings, "设置")
+                ui.sidebar_item(&mut app.page, NavPage::Settings, s.nav_settings)
                     .icon(IconName::Settings);
             }
 
@@ -131,7 +132,7 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .items_center()
                         .justify_between()
                         .children(|ui| {
-                            ui.text("内核状态").text_size(12).muted();
+                            ui.text(s.core_status).text_size(12).muted();
                             let dot_color = if error_count > 0 {
                                 t.danger
                             } else if running > 0 {
@@ -142,9 +143,9 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             ui.row().gap(6).items_center().children(|ui| {
                                 ui.row().w(8).h(8).rounded_full().bg(dot_color);
                                 ui.text(if running > 0 {
-                                    format!("{running} 运行中")
+                                    format!("{running} {}", s.running_suffix)
                                 } else {
-                                    "待机".to_string()
+                                    s.standby.to_string()
                                 })
                                 .text_size(12)
                                 .font_medium();
@@ -154,7 +155,11 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     ui.row().w_fill().gap(6).children(|ui| {
                         let is_dark = t.is_dark();
                         if ui
-                            .button(if is_dark { "浅色" } else { "深色" })
+                            .button(if is_dark {
+                                s.theme_light_short
+                            } else {
+                                s.theme_dark_short
+                            })
                             .icon(if is_dark {
                                 IconName::Sun
                             } else {
@@ -180,7 +185,7 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 fn render_topbar(ui: &mut Ui<'_>, app: &mut FrpDeskApp, compact: bool) {
     let t = ui.theme();
     let bar = ui.title_bar_insets();
-    let (title, subtitle) = page_title(app.page);
+    let (title, subtitle) = page_title(app.page, app.lang());
     let pad_x = if compact { 14.0 } else { 24.0 };
     let pad_l = if compact { pad_x + bar.left } else { pad_x };
     let pad_r = pad_x + bar.right;
@@ -208,19 +213,22 @@ fn render_topbar(ui: &mut Ui<'_>, app: &mut FrpDeskApp, compact: bool) {
             });
 
             if app.binary_status.is_none() {
-                ui.badge("未检测到 FRPC").warning().icon(IconName::Alert);
+                ui.badge(app.s().frpc_missing_badge)
+                    .warning()
+                    .icon(IconName::Alert);
             }
         });
 }
 
 fn render_bottom_nav(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let s = app.s();
     let items = [
-        (NavPage::Dashboard, "概览", IconName::Home),
-        (NavPage::Profiles, "配置", IconName::Server),
-        (NavPage::Proxies, "隧道", IconName::Globe),
-        (NavPage::Logs, "日志", IconName::Terminal),
-        (NavPage::Settings, "设置", IconName::Settings),
+        (NavPage::Dashboard, s.nav_dashboard, IconName::Home),
+        (NavPage::Profiles, s.nav_profiles, IconName::Server),
+        (NavPage::Proxies, s.nav_proxies, IconName::Globe),
+        (NavPage::Logs, s.nav_logs, IconName::Terminal),
+        (NavPage::Settings, s.nav_settings, IconName::Settings),
     ];
 
     ui.row()

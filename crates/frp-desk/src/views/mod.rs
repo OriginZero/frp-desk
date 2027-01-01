@@ -37,14 +37,16 @@ pub fn log_level_color(ui: &Ui<'_>, level: LogLevel) -> Color {
     }
 }
 
-pub fn page_title(page: crate::app::NavPage) -> (&'static str, &'static str) {
+pub fn page_title(
+    page: crate::app::NavPage,
+    lang: frp_core::ResolvedLanguage,
+) -> (&'static str, &'static str) {
+    let s = crate::i18n::tr(lang);
     match page {
-        crate::app::NavPage::Dashboard => ("概览", "总览全部 FRPC 实例、隧道状态与运行指标"),
-        crate::app::NavPage::Profiles => ("配置", "管理多个 FRPS 服务器配置，支持导入 frpc.toml"),
-        crate::app::NavPage::Proxies => {
-            ("隧道", "可视化管理 TCP / UDP / HTTP / HTTPS / STCP 等代理")
-        }
-        crate::app::NavPage::Logs => ("日志", "实时查看主程序及各实例连接日志与错误告警"),
-        crate::app::NavPage::Settings => ("设置", "外观主题、系统托盘、FRPC 内核路径与数据目录"),
+        crate::app::NavPage::Dashboard => (s.title_dashboard, s.sub_dashboard),
+        crate::app::NavPage::Profiles => (s.title_profiles, s.sub_profiles),
+        crate::app::NavPage::Proxies => (s.title_proxies, s.sub_proxies),
+        crate::app::NavPage::Logs => (s.title_logs, s.sub_logs),
+        crate::app::NavPage::Settings => (s.title_settings, s.sub_settings),
     }
 }

@@ -1,10 +1,12 @@
 use cpui::{IconName, Tone, Ui};
-use frp_core::{ProcessState, ProxyType};
+use frp_core::{ProcessState, ProxyType, ResolvedLanguage};
 
 use crate::app::FrpDeskApp;
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let lang = app.lang();
+    let s = app.s();
 
     ui.column().fill().children(|ui| {
         // Search and filter toolbar
@@ -18,11 +20,11 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
             .children(|ui| {
                 ui.row().w_fill().gap(10).items_center().children(|ui| {
                     ui.text_input(&mut app.proxy_search)
-                        .placeholder("搜索隧道名称、端口、域名或备注…")
+                        .placeholder(s.proxy_search_placeholder)
                         .w(280);
 
                     let mut inst_options: Vec<(String, String)> =
-                        vec![(String::new(), "全部实例".to_string())];
+                        vec![(String::new(), s.all_instances.to_string())];
                     for inst in &app.config.instances {
                         inst_options.push((inst.id.clone(), inst.name.clone()));
                     }
@@ -32,7 +34,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     ui.spacer();
 
                     if ui
-                        .button("探测全部本地端口")
+                        .button(s.probe_all)
                         .outline()
                         .small()
                         .icon(IconName::Wifi)
@@ -56,12 +58,18 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 count += 1;
                             }
                         }
-                        app.notify(Tone::Neutral, format!("正在探测 {count} 个本地端口…"));
+                        let msg = match lang {
+                            ResolvedLanguage::ZhCn => format!("正在探测 {count} 个本地端口…"),
+                            ResolvedLanguage::EnUs => {
+                                format!("Probing {count} local port(s)…")
+                            }
+                        };
+                        app.notify(Tone::Neutral, msg);
                     }
 
                     if !app.config.instances.is_empty()
                         && ui
-                            .button("新建隧道")
+                            .button(s.new_tunnel)
                             .primary()
                             .small()
                             .icon(IconName::Plus)
@@ -79,7 +87,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 // Type filter pills
                 ui.flow().w_fill().gap(6).children(|ui| {
                     let all_active = app.proxy_type_filter.is_none();
-                    let btn = ui.button("全部").small();
+                    let btn = ui.button(s.all).small();
                     if (if all_active {
                         btn.primary()
                     } else {
@@ -147,9 +155,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .items_center()
                         .gap(10)
                         .children(|ui| {
-                            ui.empty("没有匹配的隧道")
+                            ui.empty(s.no_matching_tunnels)
                                 .icon(IconName::Globe)
-                                .description("调整筛选条件，或点击上方「新建隧道」添加代理规则。");
+                                .description(s.no_matching_tunnels_desc);
                         });
                     return;
                 }
@@ -205,19 +213,19 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
                                     ui.column().gap(3).children(|ui| {
                                         ui.row().w_fill().justify_between().children(|ui| {
-                                            ui.text("公网").text_size(12).muted();
+                                            ui.text(s.public_addr).text_size(12).muted();
                                             ui.text(&public_addr).text_size(12).mono().truncate();
                                         });
                                         ui.row().w_fill().justify_between().children(|ui| {
-                                            ui.text("本地").text_size(12).muted();
+                                            ui.text(s.local_addr).text_size(12).muted();
                                             ui.text(&local_addr).text_size(12).mono().truncate();
                                         });
                                         ui.row().w_fill().justify_between().children(|ui| {
-                                            ui.text("所属实例").text_size(12).muted();
+                                            ui.text(s.belongs_to).text_size(12).muted();
                                             ui.row().gap(6).items_center().children(|ui| {
                                                 ui.text(&inst_name).text_size(12).muted();
                                                 if inst_running && enabled {
-                                                    ui.badge("运行").success();
+                                                    ui.badge(s.running_badge).success();
                                                 }
                                             });
                                         });
@@ -237,7 +245,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 .success();
                                             }
                                             Some(_) => {
-                                                ui.badge("不可达").danger();
+                                                ui.badge(s.unreachable_badge).danger();
                                             }
                                             None => {}
                                         }
@@ -246,7 +254,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
                                         ui.copy_button(&public_addr).small();
                                         if ui
-                                            .button("探测")
+                                            .button(s.probe)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Wifi)
@@ -261,7 +269,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             );
                                         }
                                         if ui
-                                            .button("编辑")
+                                            .button(s.edit)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Edit)
@@ -271,7 +279,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             app.open_edit_proxy_sheet(&inst_id, &proxy.id);
                                         }
                                         if ui
-                                            .button("删除")
+                                            .button(s.delete)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Trash)

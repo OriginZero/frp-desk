@@ -21,7 +21,7 @@
 - **Visual Tunnel Editor**: Supports `TCP`, `UDP`, `HTTP`, `HTTPS`, `STCP`, `XTCP`, and `SUDP` with search, filtering, one-click endpoint copy, local TCP port latency probe, and hot reload.
 - **Managed `frpc` Kernel & CDN Acceleration**: Fetch official `fatedier/frp` releases, switch/remove versions, configure download routes (`Auto` / `GitHub` / `Proxy`) with China CDN proxies (`gh-proxy.com`, `gh-proxy.org`, `ghproxy.net`, `ghfast.top`, or custom prefix), and verify `frp_sha256_checksums.txt`.
 - **Live Logs & Diagnostics**: Virtualized auto-scrolling log viewer with level/keyword filtering, error highlighting, clear, and export.
-- **Desktop Integration**: System tray with live status badge, single-instance lock, cross-platform launch at login, light/dark/system themes with 5 accent presets, and unified `~/.frpdesk/` config directory.
+- **Multi-language & Desktop Integration**: Auto-detects OS locale (`Simplified Chinese` / `English`, switchable live in Settings), system tray with live status badge, single-instance lock, cross-platform launch at login, light/dark/system themes with 5 accent presets, and unified `~/.frpdesk/` config directory.
 
 ## Download
 

@@ -1,11 +1,14 @@
 use cpui::{IconName, Tone, Ui};
-use frp_core::{ProcessState, generate_frpc_toml};
+use frp_core::{ProcessState, ResolvedLanguage, generate_frpc_toml};
 
 use crate::app::{FrpDeskApp, InstanceTab};
+use crate::i18n;
 use crate::views::{state_color, state_tone};
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let lang = app.lang();
+    let s = app.s();
     let total = app.config.instances.len();
     let running = app.manager.running_count();
 
@@ -21,24 +24,26 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
             .items_center()
             .justify_between()
             .children(|ui| {
-                ui.text(format!("共 {total} 个节点 · {running} 个运行中"))
-                    .text_size(12)
-                    .muted();
+                let summary = match lang {
+                    ResolvedLanguage::ZhCn => format!("共 {total} 个节点 · {running} 个运行中"),
+                    ResolvedLanguage::EnUs => format!("{total} profile(s) · {running} running"),
+                };
+                ui.text(summary).text_size(12).muted();
                 ui.row().gap(8).items_center().children(|ui| {
                     if ui
-                        .button("导入 TOML")
+                        .button(s.import_toml)
                         .outline()
                         .icon(IconName::Upload)
                         .small()
                         .clicked()
                     {
                         let dlg = cpui::FileDialog::open_file()
-                            .title("导入 frpc.toml")
-                            .filter("TOML 配置", &["toml"]);
+                            .title(s.import_toml_title)
+                            .filter(s.toml_filter, &["toml"]);
                         ui.show_file_dialog("import-toml", dlg);
                     }
                     if ui
-                        .button("新建配置")
+                        .button(s.new_profile)
                         .primary()
                         .icon(IconName::Plus)
                         .small()
@@ -61,25 +66,23 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .items_center()
                         .gap(12)
                         .children(|ui| {
-                            ui.empty("暂无服务器配置")
+                            ui.empty(s.no_profiles)
                                 .icon(IconName::Server)
-                                .description(
-                                    "点击上方「新建配置」或「导入 TOML」添加第一个 FRPS 节点。",
-                                );
+                                .description(s.no_profiles_desc);
                             ui.row().gap(8).children(|ui| {
                                 if ui
-                                    .button("导入 TOML")
+                                    .button(s.import_toml)
                                     .outline()
                                     .icon(IconName::Upload)
                                     .clicked()
                                 {
                                     let dlg = cpui::FileDialog::open_file()
-                                        .title("导入 frpc.toml")
-                                        .filter("TOML 配置", &["toml"]);
+                                        .title(s.import_toml_title)
+                                        .filter(s.toml_filter, &["toml"]);
                                     ui.show_file_dialog("import-toml", dlg);
                                 }
                                 if ui
-                                    .button("新建配置")
+                                    .button(s.new_profile)
                                     .primary()
                                     .icon(IconName::Plus)
                                     .clicked()
@@ -119,9 +122,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             });
                                             ui.row().gap(6).items_center().children(|ui| {
                                                 if inst.auto_start {
-                                                    ui.badge("自启").primary();
+                                                    ui.badge(s.auto_start_badge).primary();
                                                 }
-                                                ui.badge(rt.state.label())
+                                                ui.badge(i18n::process_state_label(rt.state, lang))
                                                     .tone(state_tone(rt.state));
                                             });
                                         },
@@ -140,7 +143,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         .children(|ui| {
                                             ui.row().w_fill().justify_between().gap(8).children(
                                                 |ui| {
-                                                    ui.text("服务器").text_size(12).muted();
+                                                    ui.text(s.server_label).text_size(12).muted();
                                                     ui.text(format!(
                                                         "{}:{}",
                                                         inst.server_addr, inst.server_port
@@ -151,21 +154,22 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 },
                                             );
                                             ui.row().w_fill().justify_between().children(|ui| {
-                                                ui.text("协议 / 鉴权").text_size(12).muted();
+                                                ui.text(s.proto_auth_label).text_size(12).muted();
                                                 ui.text(format!(
                                                     "{} · {}",
                                                     inst.transport.protocol.as_str().to_uppercase(),
-                                                    inst.auth_method.label()
+                                                    i18n::auth_method_label(inst.auth_method, lang)
                                                 ))
                                                 .text_size(12);
                                             });
                                             ui.row().w_fill().justify_between().children(|ui| {
-                                                ui.text("管理端口 / 隧道").text_size(12).muted();
+                                                ui.text(s.admin_tunnel_label).text_size(12).muted();
                                                 ui.text(format!(
-                                                    ":{} · {}/{} 启用",
+                                                    ":{} · {}/{} {}",
                                                     inst.web_server.port,
                                                     inst.enabled_proxy_count(),
-                                                    inst.proxies.len()
+                                                    inst.proxies.len(),
+                                                    s.active
                                                 ))
                                                 .text_size(12);
                                             });
@@ -174,7 +178,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                     ui.row().w_fill().gap(4).items_center().children(|ui| {
                                         if is_running {
                                             if ui
-                                                .button("停止")
+                                                .button(s.stop)
                                                 .outline()
                                                 .small()
                                                 .icon(IconName::Stop)
@@ -183,7 +187,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 app.stop_instance_by_id(&inst.id);
                                             }
                                             if ui
-                                                .button("重载")
+                                                .button(s.reload)
                                                 .ghost()
                                                 .small()
                                                 .icon(IconName::Refresh)
@@ -192,7 +196,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 app.reload_instance_by_id(&inst.id);
                                             }
                                         } else if ui
-                                            .button("启动")
+                                            .button(s.start)
                                             .primary()
                                             .small()
                                             .icon(IconName::Play)
@@ -209,7 +213,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .small()
                                             .icon(IconName::Code)
                                             .icon_only()
-                                            .tooltip("查看 TOML 配置")
+                                            .tooltip(s.tip_view_toml)
                                             .clicked()
                                         {
                                             app.open_edit_instance_sheet(
@@ -218,23 +222,23 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             );
                                         }
                                         if ui
-                                            .button("日志")
+                                            .button(s.logs)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Terminal)
                                             .icon_only()
-                                            .tooltip("查看实时日志")
+                                            .tooltip(s.tip_view_logs)
                                             .clicked()
                                         {
                                             app.open_instance_logs_sheet(&inst.id);
                                         }
                                         if ui
-                                            .button("编辑")
+                                            .button(s.edit)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Edit)
                                             .icon_only()
-                                            .tooltip("编辑实例配置")
+                                            .tooltip(s.tip_edit_instance)
                                             .clicked()
                                         {
                                             app.open_edit_instance_sheet(
@@ -243,25 +247,25 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             );
                                         }
                                         if ui
-                                            .button("复制配置")
+                                            .button(s.copy_config)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Copy)
                                             .icon_only()
-                                            .tooltip("复制 frpc.toml")
+                                            .tooltip(s.tip_copy_toml)
                                             .clicked()
                                         {
                                             let toml = generate_frpc_toml(&inst);
                                             ui.copy_text(toml);
-                                            app.notify(Tone::Success, "已复制 frpc.toml 内容");
+                                            app.notify(Tone::Success, s.toast_toml_copied);
                                         }
                                         if ui
-                                            .button("删除")
+                                            .button(s.delete)
                                             .ghost()
                                             .small()
                                             .icon(IconName::Trash)
                                             .icon_only()
-                                            .tooltip("删除实例")
+                                            .tooltip(s.tip_delete_instance)
                                             .clicked()
                                         {
                                             app.pending_delete_instance =

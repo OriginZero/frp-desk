@@ -19,6 +19,7 @@ Read only the part your change touches. Before modifying an area, inspect its ro
 | App state, tray, single-instance, background events | [crates/frp-desk/src/app.rs](crates/frp-desk/src/app.rs), [crates/frp-desk/src/main.rs](crates/frp-desk/src/main.rs) |
 | Themes, accent colors, window & tray icon | [crates/frp-desk/src/theme.rs](crates/frp-desk/src/theme.rs), [crates/frp-desk/src/icon.rs](crates/frp-desk/src/icon.rs), [assets/icon.svg](assets/icon.svg) |
 | UI pages, navigation shell, slide-out sheets | [crates/frp-desk/src/views/](crates/frp-desk/src/views/) |
+| Multi-language i18n (`zh-CN` / `en-US`, auto-detect) | [crates/frp-desk/src/i18n.rs](crates/frp-desk/src/i18n.rs) |
 | CI, packaging, release tagging | [.github/workflows/release.yml](.github/workflows/release.yml), [packaging/windows/](packaging/windows/) |
 | Bilingual docs | [README.md](README.md), [README_zh.md](README_zh.md) |
 
@@ -51,7 +52,8 @@ Read only the part your change touches. Before modifying an area, inspect its ro
 ## Versioning & Release Rules
 
 - **Stable release**: Git tag `vMAJOR.MINOR.PATCH` (e.g., `v0.1.0`). Update `[workspace.package].version` in [Cargo.toml](Cargo.toml) using 3-segment SemVer only (never put a timestamp in `Cargo.toml`).
-- **Pre-release**: Preferred tag format `vMAJOR.MINOR.PATCH.YYYYMMDDHHMM` (e.g., `v0.0.3.202701011700`) so multiple builds can ship on the same day. Also accepts `vMAJOR.MINOR.PATCH.YYYYMMDD` and SemVer `vMAJOR.MINOR.PATCH-<label>`.
+- **Pre-release**: Preferred tag format `vMAJOR.MINOR.PATCH.YYYYMMDDHHMM` (e.g., `v0.0.4.202701011713`) so multiple builds can ship on the same day. Also accepts `vMAJOR.MINOR.PATCH.YYYYMMDD` and SemVer `vMAJOR.MINOR.PATCH-<label>`.
+- **Pre-release bump policy**: When publishing a pre-release, judge whether `MAJOR.MINOR.PATCH` needs to bump (e.g., bump `PATCH` for a new user-facing feature or noticeable behavior change; keep `MAJOR.MINOR.PATCH` for follow-up fixes/tweaks on the same pre-release), and always refresh the `YYYYMMDDHHMM` timestamp suffix using the current local time. Keep `[workspace.package].version` in [Cargo.toml](Cargo.toml) aligned with the chosen `MAJOR.MINOR.PATCH`.
 - [.github/workflows/release.yml](.github/workflows/release.yml) validates tag format and automatically marks `v0.0.*`, `-<label>`, and `.YYYYMMDD[HHMM]` tags as GitHub **Pre-release**.
 - Release tags and artifact filenames keep the full version string (e.g., `frp-desk_0.0.3.202701011700_windows_amd64.msi`). For **Windows WiX MSI**, the pipeline strips `-<label>` and the 4th timestamp segment to 3-segment `MAJOR.MINOR.PATCH` because MSI version fields must be `<= 65535`.
 

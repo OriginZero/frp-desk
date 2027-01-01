@@ -6,6 +6,7 @@ use crate::views::log_level_color;
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let s = app.s();
 
     ui.column().fill().children(|ui| {
         // Toolbar
@@ -19,7 +20,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
             .items_center()
             .children(|ui| {
                 let mut options: Vec<(String, String)> =
-                    vec![(String::new(), "全局日志（全部）".to_string())];
+                    vec![(String::new(), s.global_logs.to_string())];
                 for inst in &app.config.instances {
                     options.push((inst.id.clone(), inst.name.clone()));
                 }
@@ -28,32 +29,32 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 ui.segmented(&mut app.log_level_filter)
                     .small()
                     .children(|ui| {
-                        ui.item(LogFilter::All, "全部");
+                        ui.item(LogFilter::All, s.all);
                         ui.item(LogFilter::Info, "INFO");
                         ui.item(LogFilter::Warn, "WARN");
                         ui.item(LogFilter::Error, "ERROR");
                     });
 
                 ui.text_input(&mut app.log_search)
-                    .placeholder("过滤关键词…")
+                    .placeholder(s.log_search_placeholder)
                     .w(Sizing::FILL);
 
                 if ui
-                    .button("导出")
+                    .button(s.export)
                     .outline()
                     .small()
                     .icon(IconName::Download)
                     .clicked()
                 {
                     let dlg = cpui::FileDialog::save_file()
-                        .title("导出日志")
+                        .title(s.export_logs_title)
                         .file_name("frpdesk.log")
-                        .filter("日志文件", &["log", "txt"]);
+                        .filter(s.log_filter_name, &["log", "txt"]);
                     ui.show_file_dialog("export-logs", dlg);
                 }
 
                 if ui
-                    .button("清空")
+                    .button(s.clear)
                     .ghost()
                     .small()
                     .icon(IconName::Trash)
@@ -65,7 +66,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         Some(app.log_instance_filter.as_str())
                     };
                     app.manager.clear_logs(filter);
-                    app.notify(Tone::Neutral, "已清空当前日志视图");
+                    app.notify(Tone::Neutral, s.toast_logs_cleared);
                 }
             });
 
@@ -107,9 +108,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     .items_center()
                     .justify_center()
                     .children(|ui| {
-                        ui.empty("暂无日志")
+                        ui.empty(s.no_logs)
                             .icon(IconName::Terminal)
-                            .description("启动 FRPC 实例后，连接状态与实时输出将显示在这里。");
+                            .description(s.no_logs_desc);
                     });
             } else {
                 ui.list(entries.len())

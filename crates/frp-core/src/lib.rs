@@ -11,9 +11,9 @@ pub use manager::{
     ProxyRuntimeStatus,
 };
 pub use model::{
-    AccentPreset, AppConfig, AuthMethod, DownloadRoute, GhProxyPreset, InstanceConfig, LogConfig,
-    ProxyConfig, ProxyType, ThemeMode, TransportConfig, TransportProtocol, UpdateChannel,
-    WebServerConfig,
+    AccentPreset, AppConfig, AuthMethod, DownloadRoute, GhProxyPreset, InstanceConfig, Language,
+    LogConfig, ProxyConfig, ProxyType, ResolvedLanguage, ThemeMode, TransportConfig,
+    TransportProtocol, UpdateChannel, WebServerConfig, detect_language_from_tags,
 };
 pub use release::{DownloadOptions, FrpRelease, InstallOutcome, InstalledFrpc};
 pub use storage::ConfigStore;
