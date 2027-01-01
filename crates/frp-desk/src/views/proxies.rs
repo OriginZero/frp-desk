@@ -149,9 +149,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .children(|ui| {
                             ui.empty("没有匹配的隧道")
                                 .icon(IconName::Globe)
-                                .description(
-                                    "调整筛选条件，或点击上方「新建隧道」添加代理规则。",
-                                );
+                                .description("调整筛选条件，或点击上方「新建隧道」添加代理规则。");
                         });
                     return;
                 }
