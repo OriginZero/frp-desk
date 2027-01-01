@@ -14,6 +14,10 @@
 
 ---
 
+<p align="center">
+  <img src="assets/preview.png" width="880" alt="FRPDesk screenshot" />
+</p>
+
 ## Features
 
 - **Pure CPU Native UI**: Built with [CPUI](https://github.com/DEEIX-AI/cpui) — no GPU context or WebView runtime required, low memory footprint, fast startup.

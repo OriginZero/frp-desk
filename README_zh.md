@@ -14,6 +14,10 @@
 
 ---
 
+<p align="center">
+  <img src="assets/preview.png" width="880" alt="FRPDesk 界面预览" />
+</p>
+
 ## 功能特性（Features）
 
 - **纯 CPU 原生渲染**：基于 [CPUI](https://github.com/DEEIX-AI/cpui)，无需 GPU 上下文或 WebView 运行时，低内存占用、启动迅速。
