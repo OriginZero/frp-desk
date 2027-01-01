@@ -1,14 +1,42 @@
 use cpui::{IconName, Sizing, Tone, Ui};
-use frp_core::LogLevel;
+use frp_core::{LogLevel, ResolvedLanguage};
 
 use crate::app::{FrpDeskApp, LogFilter};
 use crate::views::log_level_color;
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let lang = app.lang();
     let s = app.s();
 
     ui.column().fill().children(|ui| {
+        // Build filtered snapshot from current filters (one frame lag only when filter just changed).
+        let inst_filter = if app.log_instance_filter.is_empty() {
+            None
+        } else {
+            Some(app.log_instance_filter.as_str())
+        };
+        let query = app.log_search.trim().to_ascii_lowercase();
+        let entries: Vec<_> = app
+            .manager
+            .logs_for(inst_filter)
+            .into_iter()
+            .filter(|e| match app.log_level_filter {
+                LogFilter::All => true,
+                LogFilter::Info => e.level == LogLevel::Info,
+                LogFilter::Warn => e.level == LogLevel::Warn,
+                LogFilter::Error => e.level == LogLevel::Error,
+            })
+            .filter(|e| {
+                if query.is_empty() {
+                    true
+                } else {
+                    e.message.to_ascii_lowercase().contains(&query)
+                        || e.instance_name.to_ascii_lowercase().contains(&query)
+                }
+            })
+            .collect();
+
         // Toolbar
         ui.row()
             .w_fill()
@@ -38,6 +66,36 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 ui.text_input(&mut app.log_search)
                     .placeholder(s.log_search_placeholder)
                     .w(Sizing::FILL);
+
+                let copy_label = match lang {
+                    ResolvedLanguage::ZhCn => "复制",
+                    ResolvedLanguage::EnUs => "Copy",
+                };
+                if ui
+                    .button(copy_label)
+                    .outline()
+                    .small()
+                    .icon(IconName::Copy)
+                    .disabled(entries.is_empty())
+                    .clicked()
+                {
+                    let mut all_text = String::new();
+                    for e in &entries {
+                        all_text.push_str(&format!(
+                            "[{}] [{}] [{}] {}\n",
+                            e.timestamp,
+                            e.level.label(),
+                            e.instance_name,
+                            e.message
+                        ));
+                    }
+                    ui.copy_text(&all_text);
+                    let msg = match lang {
+                        ResolvedLanguage::ZhCn => format!("已复制 {} 条日志", entries.len()),
+                        ResolvedLanguage::EnUs => format!("Copied {} log line(s)", entries.len()),
+                    };
+                    app.notify(Tone::Success, msg);
+                }
 
                 if ui
                     .button(s.export)
@@ -70,33 +128,6 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 }
             });
 
-        // Filter entries
-        let inst_filter = if app.log_instance_filter.is_empty() {
-            None
-        } else {
-            Some(app.log_instance_filter.as_str())
-        };
-        let query = app.log_search.trim().to_ascii_lowercase();
-        let entries: Vec<_> = app
-            .manager
-            .logs_for(inst_filter)
-            .into_iter()
-            .filter(|e| match app.log_level_filter {
-                LogFilter::All => true,
-                LogFilter::Info => e.level == LogLevel::Info,
-                LogFilter::Warn => e.level == LogLevel::Warn,
-                LogFilter::Error => e.level == LogLevel::Error,
-            })
-            .filter(|e| {
-                if query.is_empty() {
-                    true
-                } else {
-                    e.message.to_ascii_lowercase().contains(&query)
-                        || e.instance_name.to_ascii_lowercase().contains(&query)
-                }
-            })
-            .collect();
-
         // Virtualized auto-scroll list (CPU-friendly for thousands of log lines)
         ui.column().w_fill().h(Sizing::FILL).p(16).children(|ui| {
             if entries.is_empty() {
@@ -122,6 +153,13 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     .show(|ui, idx| {
                         let e = &entries[idx];
                         let level_color = log_level_color(ui, e.level);
+                        let line_text = format!(
+                            "[{}] [{}] [{}] {}",
+                            e.timestamp,
+                            e.level.label(),
+                            e.instance_name,
+                            e.message
+                        );
                         ui.row()
                             .w_fill()
                             .h(26)
@@ -148,7 +186,13 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                     .muted()
                                     .truncate()
                                     .w(110);
-                                ui.text(&e.message).text_size(12).mono().truncate();
+                                ui.text(&e.message)
+                                    .text_size(12)
+                                    .mono()
+                                    .selectable()
+                                    .truncate()
+                                    .w(Sizing::FILL);
+                                ui.copy_button(&line_text).small();
                             });
                     });
             }

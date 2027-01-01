@@ -99,7 +99,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     for inst in instances {
                         ui.key(&inst.id, |ui| {
                             let rt = app.manager.runtime(&inst.id);
-                            let is_running = rt.state == ProcessState::Running;
+                            let is_running =
+                                matches!(rt.state, ProcessState::Running | ProcessState::Starting);
                             let dot = state_color(ui, rt.state);
 
                             ui.column()

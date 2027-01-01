@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use cpui::{App, AppControl, Bitmap, Options, Tone, Ui, Waker, Window};
 use cpui_desktop::{SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use frp_core::{
-    AppConfig, AppUpdateRelease, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease,
-    InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel, MAX_RECONNECT_ATTEMPTS, ProbeResult,
-    ProcessState, ProxyConfig, ProxyType, ResolvedLanguage, TrafficRate, TrafficTracker,
-    UpdateCheckResult, UpdateDownloadOutcome, autostart, import_frpc_toml, reconnect_delay_secs,
+    AppConfig, AppUpdateRelease, BundleDraftItem, ConfigStore, DownloadOptions, FrpEvent,
+    FrpManager, FrpRelease, InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel,
+    MAX_RECONNECT_ATTEMPTS, ProbeResult, ProcessState, ProxyConfig, ProxyType, ResolvedLanguage,
+    TemplateCategory, TrafficRate, TrafficTracker, UpdateCheckResult, UpdateDownloadOutcome,
+    autostart, build_bundle_draft_items, find_template, import_frpc_toml, reconnect_delay_secs,
     release, updater,
 };
 
@@ -48,6 +49,23 @@ pub enum LogFilter {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyEditorTab {
+    Templates,
+    Custom,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProxyBundleState {
+    pub template_id: String,
+    pub prefix: String,
+    pub local_ip: String,
+    pub enabled: bool,
+    pub use_encryption: bool,
+    pub use_compression: bool,
+    pub items: Vec<BundleDraftItem>,
+}
+
 #[derive(Debug, Clone)]
 pub enum ActiveSheet {
     None,
@@ -63,6 +81,10 @@ pub enum ActiveSheet {
     ProxyEditor {
         instance_id: String,
         is_new: bool,
+        tab: ProxyEditorTab,
+        template_cat: TemplateCategory,
+        selected_template_id: String,
+        bundle: Option<ProxyBundleState>,
         draft: ProxyConfig,
         local_port_text: String,
         remote_port_text: String,
@@ -72,6 +94,7 @@ pub enum ActiveSheet {
         instance_id: String,
         instance_name: String,
     },
+    ErrorDetails,
 }
 
 #[derive(Debug, Clone)]
@@ -549,19 +572,27 @@ impl FrpDeskApp {
     }
 
     pub fn start_instance_by_id(&mut self, id: &str) {
+        self.reconnect_due.remove(id);
+        self.reconnect_attempts.remove(id);
         let Some(inst) = self.config.instances.iter().find(|i| i.id == id).cloned() else {
             return;
         };
-        match self.manager.start_instance(
+        let wake = self.ui_waker.clone();
+        match self.manager.start_instance_with_notify(
             &inst,
             &self.config.frpc_binary_path,
             &self.config.managed_frpc_version,
+            move || {
+                if let Some(w) = &wake {
+                    w.wake();
+                }
+            },
         ) {
             Ok(()) => {
                 self.probe_instance_once(&inst);
                 let msg = match self.active_lang {
-                    ResolvedLanguage::ZhCn => format!("已启动「{}」", inst.name),
-                    ResolvedLanguage::EnUs => format!("Started \"{}\"", inst.name),
+                    ResolvedLanguage::ZhCn => format!("正在启动「{}」", inst.name),
+                    ResolvedLanguage::EnUs => format!("Starting \"{}\"", inst.name),
                 };
                 self.notify(Tone::Success, msg);
             }
@@ -596,10 +627,16 @@ impl FrpDeskApp {
             return;
         };
         self.manager.stop_instance(&inst.id, &inst.name);
-        match self.manager.start_instance(
+        let wake = self.ui_waker.clone();
+        match self.manager.start_instance_with_notify(
             &inst,
             &self.config.frpc_binary_path,
             &self.config.managed_frpc_version,
+            move || {
+                if let Some(w) = &wake {
+                    w.wake();
+                }
+            },
         ) {
             Ok(()) => {
                 self.probe_instance_once(&inst);
@@ -616,15 +653,26 @@ impl FrpDeskApp {
     }
 
     pub fn start_all(&mut self) {
+        self.reconnect_due.clear();
+        self.reconnect_attempts.clear();
         let instances = self.config.instances.clone();
         let mut started = 0usize;
         let mut last_err = None;
         for inst in &instances {
-            if self.manager.runtime(&inst.id).state != ProcessState::Running {
-                match self.manager.start_instance(
+            if !matches!(
+                self.manager.runtime(&inst.id).state,
+                ProcessState::Running | ProcessState::Starting
+            ) {
+                let wake = self.ui_waker.clone();
+                match self.manager.start_instance_with_notify(
                     inst,
                     &self.config.frpc_binary_path,
                     &self.config.managed_frpc_version,
+                    move || {
+                        if let Some(w) = &wake {
+                            w.wake();
+                        }
+                    },
                 ) {
                     Ok(()) => {
                         self.probe_instance_once(inst);
@@ -643,6 +691,10 @@ impl FrpDeskApp {
         } else if let Some(err) = last_err {
             self.notify(Tone::Danger, err);
         }
+    }
+
+    pub fn has_pending_reconnects(&self) -> bool {
+        !self.reconnect_due.is_empty()
     }
 
     pub fn stop_all(&mut self) {
@@ -705,9 +757,22 @@ impl FrpDeskApp {
         let draft = ProxyConfig::new("new-proxy", ProxyType::Tcp, 8080);
         let local_port_text = draft.local_port.to_string();
         let remote_port_text = draft.remote_port.map(|p| p.to_string()).unwrap_or_default();
+        let bundle = find_template("sunshine").map(|tmpl| ProxyBundleState {
+            template_id: tmpl.id.to_string(),
+            prefix: tmpl.default_prefix.to_string(),
+            local_ip: tmpl.default_local_ip.to_string(),
+            enabled: true,
+            use_encryption: tmpl.use_encryption,
+            use_compression: tmpl.use_compression,
+            items: build_bundle_draft_items(tmpl, self.active_lang),
+        });
         self.sheet = ActiveSheet::ProxyEditor {
             instance_id,
             is_new: true,
+            tab: ProxyEditorTab::Templates,
+            template_cat: TemplateCategory::All,
+            selected_template_id: "sunshine".to_string(),
+            bundle,
             draft,
             local_port_text,
             remote_port_text,
@@ -730,6 +795,10 @@ impl FrpDeskApp {
         self.sheet = ActiveSheet::ProxyEditor {
             instance_id: instance_id.to_string(),
             is_new: false,
+            tab: ProxyEditorTab::Custom,
+            template_cat: TemplateCategory::All,
+            selected_template_id: String::new(),
+            bundle: None,
             draft,
             local_port_text,
             remote_port_text,
@@ -747,6 +816,12 @@ impl FrpDeskApp {
             instance_id: inst.id.clone(),
             instance_name: inst.name.clone(),
         };
+        self.sheet_open_pending = true;
+    }
+
+    pub fn open_error_details_sheet(&mut self) {
+        self.sheet_error = None;
+        self.sheet = ActiveSheet::ErrorDetails;
         self.sheet_open_pending = true;
     }
 
@@ -1098,7 +1173,12 @@ impl FrpDeskApp {
             let Some(inst) = self.config.instances.iter().find(|i| i.id == id).cloned() else {
                 continue;
             };
-            if !inst.auto_reconnect || self.manager.runtime(&id).state == ProcessState::Running {
+            if !inst.auto_reconnect
+                || matches!(
+                    self.manager.runtime(&id).state,
+                    ProcessState::Running | ProcessState::Starting
+                )
+            {
                 continue;
             }
             let log_msg = match self.active_lang {
@@ -1116,10 +1196,16 @@ impl FrpDeskApp {
                 }
             };
             self.manager.push_global(LogLevel::Warn, log_msg);
-            if let Err(err) = self.manager.start_instance(
+            let wake = self.ui_waker.clone();
+            if let Err(err) = self.manager.start_instance_with_notify(
                 &inst,
                 &self.config.frpc_binary_path,
                 &self.config.managed_frpc_version,
+                move || {
+                    if let Some(w) = &wake {
+                        w.wake();
+                    }
+                },
             ) {
                 self.notify(Tone::Danger, err);
                 self.schedule_reconnect(&id);
@@ -1140,11 +1226,14 @@ impl FrpDeskApp {
             }
         }
 
-        // Poll /api/status every 3 seconds for running instances and wake UI on update.
+        // Poll /api/status every 3 seconds for running/starting instances and wake UI on update.
         if self.last_poll.elapsed() >= Duration::from_secs(3) {
             self.last_poll = Instant::now();
             for inst in &self.config.instances {
-                if self.manager.runtime(&inst.id).state == ProcessState::Running {
+                if matches!(
+                    self.manager.runtime(&inst.id).state,
+                    ProcessState::Running | ProcessState::Starting
+                ) {
                     let wake = self.ui_waker.clone();
                     self.manager.refresh_status_with_notify(inst, move || {
                         if let Some(w) = wake {
@@ -1427,10 +1516,16 @@ impl App for FrpDeskApp {
                     .cloned()
                     .collect();
                 for inst in to_start {
-                    if let Err(err) = self.manager.start_instance(
+                    let wake = Some(app.waker());
+                    if let Err(err) = self.manager.start_instance_with_notify(
                         &inst,
                         &self.config.frpc_binary_path,
                         &self.config.managed_frpc_version,
+                        move || {
+                            if let Some(w) = &wake {
+                                w.wake();
+                            }
+                        },
                     ) {
                         self.notify(Tone::Danger, err);
                     } else {

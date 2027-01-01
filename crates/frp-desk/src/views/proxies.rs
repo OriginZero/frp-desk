@@ -212,51 +212,65 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             }
                                         });
 
-                                    ui.column().gap(3).children(|ui| {
-                                        ui.row().w_fill().justify_between().children(|ui| {
-                                            ui.text(s.public_addr).text_size(12).muted();
-                                            ui.text(&public_addr).text_size(12).mono().truncate();
-                                        });
-                                        ui.row().w_fill().justify_between().children(|ui| {
-                                            ui.text(s.local_addr).text_size(12).muted();
-                                            ui.text(&local_addr).text_size(12).mono().truncate();
-                                        });
-                                        ui.row().w_fill().justify_between().children(|ui| {
-                                            ui.text(s.belongs_to).text_size(12).muted();
-                                            ui.row().gap(6).items_center().children(|ui| {
-                                                ui.text(&inst_name).text_size(12).muted();
-                                                if inst_running && enabled {
-                                                    match &proxy_rt {
-                                                        Some(ps)
-                                                            if !ps.err.is_empty()
-                                                                || ps
+                                    ui.column().gap(4).children(|ui| {
+                                        ui.row().w_fill().gap(10).justify_between().children(
+                                            |ui| {
+                                                ui.text(s.public_addr).text_size(12).muted();
+                                                ui.text(&public_addr)
+                                                    .text_size(12)
+                                                    .mono()
+                                                    .truncate();
+                                            },
+                                        );
+                                        ui.row().w_fill().gap(10).justify_between().children(
+                                            |ui| {
+                                                ui.text(s.local_addr).text_size(12).muted();
+                                                ui.text(&local_addr)
+                                                    .text_size(12)
+                                                    .mono()
+                                                    .truncate();
+                                            },
+                                        );
+                                        ui.row().w_fill().gap(10).justify_between().children(
+                                            |ui| {
+                                                ui.text(s.belongs_to).text_size(12).muted();
+                                                ui.row().gap(6).items_center().children(|ui| {
+                                                    ui.text(&inst_name).text_size(12).muted();
+                                                    if inst_running && enabled {
+                                                        match &proxy_rt {
+                                                            Some(ps)
+                                                                if !ps.err.is_empty()
+                                                                    || ps
+                                                                        .status
+                                                                        .to_ascii_lowercase()
+                                                                        .contains("err")
+                                                                    || ps
+                                                                        .status
+                                                                        .to_ascii_lowercase()
+                                                                        .contains("fail") =>
+                                                            {
+                                                                ui.badge(s.error_badge).danger();
+                                                            }
+                                                            Some(ps)
+                                                                if ps
                                                                     .status
-                                                                    .to_ascii_lowercase()
-                                                                    .contains("err")
-                                                                || ps
-                                                                    .status
-                                                                    .to_ascii_lowercase()
-                                                                    .contains("fail") =>
-                                                        {
-                                                            ui.badge(s.error_badge).danger();
-                                                        }
-                                                        Some(ps)
-                                                            if ps.status.eq_ignore_ascii_case(
-                                                                "running",
-                                                            ) =>
-                                                        {
-                                                            ui.badge(s.ok).success();
-                                                        }
-                                                        Some(_) => {
-                                                            ui.badge(s.syncing_badge).warning();
-                                                        }
-                                                        None => {
-                                                            ui.badge(s.running_badge).success();
+                                                                    .eq_ignore_ascii_case(
+                                                                        "running",
+                                                                    ) =>
+                                                            {
+                                                                ui.badge(s.ok).success();
+                                                            }
+                                                            Some(_) => {
+                                                                ui.badge(s.syncing_badge).warning();
+                                                            }
+                                                            None => {
+                                                                ui.badge(s.running_badge).success();
+                                                            }
                                                         }
                                                     }
-                                                }
-                                            });
-                                        });
+                                                });
+                                            },
+                                        );
                                     });
 
                                     if inst_running
@@ -294,6 +308,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .ghost()
                                             .small()
                                             .icon(IconName::Wifi)
+                                            .icon_only()
+                                            .tooltip(s.probe)
                                             .clicked()
                                         {
                                             let waker = ui.waker();
@@ -310,6 +326,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .small()
                                             .icon(IconName::Edit)
                                             .icon_only()
+                                            .tooltip(s.edit)
                                             .clicked()
                                         {
                                             app.open_edit_proxy_sheet(&inst_id, &proxy.id);
@@ -320,6 +337,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .small()
                                             .icon(IconName::Trash)
                                             .icon_only()
+                                            .tooltip(s.delete)
                                             .clicked()
                                         {
                                             app.pending_delete_proxy = Some((

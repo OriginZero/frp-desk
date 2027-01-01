@@ -154,11 +154,22 @@ pub enum FrpEvent {
     },
 }
 
+struct SequencedEvent {
+    generation: Option<u64>,
+    event: FrpEvent,
+}
+
+struct ManagedChild {
+    generation: u64,
+    child: Child,
+}
+
 pub struct FrpManager {
     store: ConfigStore,
-    tx: Sender<FrpEvent>,
-    rx: Receiver<FrpEvent>,
-    children: Arc<Mutex<HashMap<String, Child>>>,
+    tx: Sender<SequencedEvent>,
+    rx: Receiver<SequencedEvent>,
+    children: Arc<Mutex<HashMap<String, ManagedChild>>>,
+    generations: HashMap<String, u64>,
     runtimes: HashMap<String, InstanceRuntime>,
     logs: HashMap<String, VecDeque<LogEntry>>,
     global_logs: VecDeque<LogEntry>,
@@ -172,10 +183,28 @@ impl FrpManager {
             tx,
             rx,
             children: Arc::new(Mutex::new(HashMap::new())),
+            generations: HashMap::new(),
             runtimes: HashMap::new(),
             logs: HashMap::new(),
             global_logs: VecDeque::new(),
         }
+    }
+
+    fn bump_generation(&mut self, instance_id: &str) -> u64 {
+        let entry = self.generations.entry(instance_id.to_string()).or_insert(0);
+        *entry = entry.wrapping_add(1);
+        *entry
+    }
+
+    fn current_generation(&self, instance_id: &str) -> u64 {
+        self.generations.get(instance_id).copied().unwrap_or(0)
+    }
+
+    fn send_global_event(&self, event: FrpEvent) {
+        let _ = self.tx.send(SequencedEvent {
+            generation: None,
+            event,
+        });
     }
 
     pub fn runtime(&self, instance_id: &str) -> InstanceRuntime {
@@ -192,7 +221,7 @@ impl FrpManager {
     pub fn running_pids(&self) -> Vec<u32> {
         self.runtimes
             .values()
-            .filter(|r| r.state == ProcessState::Running)
+            .filter(|r| matches!(r.state, ProcessState::Running | ProcessState::Starting))
             .filter_map(|r| r.pid)
             .collect()
     }
@@ -314,7 +343,10 @@ impl FrpManager {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let res = release::fetch_releases();
-            let _ = tx.send(FrpEvent::ReleasesFetched(res));
+            let _ = tx.send(SequencedEvent {
+                generation: None,
+                event: FrpEvent::ReleasesFetched(res),
+            });
         });
     }
 
@@ -327,13 +359,19 @@ impl FrpManager {
             let tx_prog = tx.clone();
             let ver_prog = version.clone();
             let result = release::download_and_install(&store, &rel, move |downloaded, total| {
-                let _ = tx_prog.send(FrpEvent::DownloadProgress {
-                    version: ver_prog.clone(),
-                    downloaded,
-                    total,
+                let _ = tx_prog.send(SequencedEvent {
+                    generation: None,
+                    event: FrpEvent::DownloadProgress {
+                        version: ver_prog.clone(),
+                        downloaded,
+                        total,
+                    },
                 });
             });
-            let _ = tx.send(FrpEvent::DownloadFinished { version, result });
+            let _ = tx.send(SequencedEvent {
+                generation: None,
+                event: FrpEvent::DownloadFinished { version, result },
+            });
         });
     }
 
@@ -343,7 +381,20 @@ impl FrpManager {
         configured_bin: &str,
         managed_version: &str,
     ) -> Result<(), String> {
-        if self.runtime(&inst.id).state == ProcessState::Running {
+        self.start_instance_with_notify(inst, configured_bin, managed_version, || {})
+    }
+
+    pub fn start_instance_with_notify(
+        &mut self,
+        inst: &InstanceConfig,
+        configured_bin: &str,
+        managed_version: &str,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(), String> {
+        if matches!(
+            self.runtime(&inst.id).state,
+            ProcessState::Running | ProcessState::Starting
+        ) {
             return Ok(());
         }
 
@@ -367,25 +418,28 @@ impl FrpManager {
             let rt = self.runtimes.entry(inst.id.clone()).or_default();
             rt.state = ProcessState::Error;
             rt.last_error = Some(msg.clone());
+            rt.has_connection_error = true;
             self.push_global(LogLevel::Error, format!("[{}] {}", inst.name, msg));
             msg
         })?;
 
+        let generation = self.bump_generation(&inst.id);
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
         {
             let mut guard = self.children.lock().unwrap();
-            guard.insert(inst.id.clone(), child);
+            guard.insert(inst.id.clone(), ManagedChild { generation, child });
         }
 
         let rt = self.runtimes.entry(inst.id.clone()).or_default();
-        rt.state = ProcessState::Running;
+        rt.state = ProcessState::Starting;
         rt.pid = Some(pid);
         rt.has_connection_error = false;
         rt.last_error = None;
         rt.started_at = Some(now_unix_secs());
+        rt.proxies.clear();
 
         self.push_global(
             LogLevel::Info,
@@ -397,34 +451,53 @@ impl FrpManager {
 
         let id = inst.id.clone();
         let name = inst.name.clone();
+        let notifier: Arc<dyn Fn() + Send + Sync> = Arc::new(on_change);
         if let Some(out) = stdout {
-            spawn_log_reader(out, id.clone(), name.clone(), self.tx.clone(), false);
+            spawn_log_reader(
+                out,
+                id.clone(),
+                name.clone(),
+                generation,
+                self.tx.clone(),
+                false,
+                Arc::clone(&notifier),
+            );
         }
         if let Some(err) = stderr {
-            spawn_log_reader(err, id.clone(), name.clone(), self.tx.clone(), true);
+            spawn_log_reader(
+                err,
+                id.clone(),
+                name.clone(),
+                generation,
+                self.tx.clone(),
+                true,
+                Arc::clone(&notifier),
+            );
         }
 
-        // Background waiter detects unexpected process exits.
+        // Background waiter detects unexpected process exits for this exact generation.
         let children = Arc::clone(&self.children);
         let tx = self.tx.clone();
         thread::spawn(move || {
             loop {
-                thread::sleep(Duration::from_millis(400));
+                thread::sleep(Duration::from_millis(300));
                 let exited = {
                     let mut guard = children.lock().unwrap();
                     match guard.get_mut(&id) {
-                        Some(ch) => match ch.try_wait() {
-                            Ok(Some(status)) => {
-                                guard.remove(&id);
-                                Some(status)
+                        Some(entry) if entry.generation == generation => {
+                            match entry.child.try_wait() {
+                                Ok(Some(status)) => {
+                                    guard.remove(&id);
+                                    Some(status)
+                                }
+                                Ok(None) => None,
+                                Err(_) => {
+                                    guard.remove(&id);
+                                    None
+                                }
                             }
-                            Ok(None) => None,
-                            Err(_) => {
-                                guard.remove(&id);
-                                None
-                            }
-                        },
-                        None => break,
+                        }
+                        _ => break,
                     }
                 };
                 if let Some(status) = exited {
@@ -436,12 +509,16 @@ impl FrpManager {
                             Some(format!("进程异常退出 ({status})")),
                         )
                     };
-                    let _ = tx.send(FrpEvent::StateChanged {
-                        instance_id: id,
-                        state,
-                        pid: None,
-                        error,
+                    let _ = tx.send(SequencedEvent {
+                        generation: Some(generation),
+                        event: FrpEvent::StateChanged {
+                            instance_id: id,
+                            state,
+                            pid: None,
+                            error,
+                        },
                     });
+                    notifier();
                     break;
                 }
             }
@@ -451,40 +528,51 @@ impl FrpManager {
     }
 
     pub fn stop_instance(&mut self, instance_id: &str, instance_name: &str) {
-        let child = {
+        self.bump_generation(instance_id);
+        let managed = {
             let mut guard = self.children.lock().unwrap();
             guard.remove(instance_id)
         };
-        if let Some(mut ch) = child {
-            let _ = ch.kill();
-            let _ = ch.wait();
+        if let Some(mut entry) = managed {
+            let _ = entry.child.kill();
+            let _ = entry.child.wait();
             self.push_global(LogLevel::Info, format!("[{instance_name}] 已停止"));
         }
-        let rt = self.runtimes.entry(instance_id.to_string()).or_default();
-        rt.state = ProcessState::Stopped;
-        rt.pid = None;
-        rt.proxies.clear();
+        self.runtimes
+            .insert(instance_id.to_string(), InstanceRuntime::default());
     }
 
     pub fn stop_all(&mut self) {
-        let children: Vec<(String, Child)> = {
+        // Bump generations for every known instance so in-flight waiter/log threads
+        // cannot overwrite Stopped state or trigger auto-reconnect after Stop All.
+        let ids: Vec<String> = self
+            .runtimes
+            .keys()
+            .cloned()
+            .chain(self.generations.keys().cloned())
+            .collect();
+        for id in ids {
+            self.bump_generation(&id);
+        }
+        let children: Vec<(String, ManagedChild)> = {
             let mut guard = self.children.lock().unwrap();
             guard.drain().collect()
         };
-        for (id, mut ch) in children {
-            let _ = ch.kill();
-            let _ = ch.wait();
-            let rt = self.runtimes.entry(id).or_default();
-            rt.state = ProcessState::Stopped;
-            rt.pid = None;
-            rt.proxies.clear();
+        for (id, mut entry) in children {
+            self.bump_generation(&id);
+            let _ = entry.child.kill();
+            let _ = entry.child.wait();
+        }
+        // Reset every runtime (including instances already stuck in Error state).
+        for rt in self.runtimes.values_mut() {
+            *rt = InstanceRuntime::default();
         }
     }
 
     /// Write latest `frpc.toml` and trigger `PUT /api/reload` asynchronously.
     pub fn reload_instance(&mut self, inst: &InstanceConfig) {
         if let Err(e) = self.store.write_instance_toml(inst) {
-            let _ = self.tx.send(FrpEvent::ReloadFinished {
+            self.send_global_event(FrpEvent::ReloadFinished {
                 instance_id: inst.id.clone(),
                 ok: false,
                 message: e,
@@ -492,7 +580,7 @@ impl FrpManager {
             return;
         }
         if !inst.web_server.enabled {
-            let _ = self.tx.send(FrpEvent::ReloadFinished {
+            self.send_global_event(FrpEvent::ReloadFinished {
                 instance_id: inst.id.clone(),
                 ok: false,
                 message: "未启用 webServer 管理接口，请重启实例生效".to_string(),
@@ -518,10 +606,13 @@ impl FrpManager {
                     Err(e) => (false, format!("连接管理接口失败: {e}")),
                 },
             };
-            let _ = tx.send(FrpEvent::ReloadFinished {
-                instance_id: id,
-                ok,
-                message,
+            let _ = tx.send(SequencedEvent {
+                generation: None,
+                event: FrpEvent::ReloadFinished {
+                    instance_id: id,
+                    ok,
+                    message,
+                },
             });
         });
     }
@@ -537,10 +628,16 @@ impl FrpManager {
         inst: &InstanceConfig,
         on_done: impl FnOnce() + Send + 'static,
     ) {
-        if !inst.web_server.enabled || self.runtime(&inst.id).state != ProcessState::Running {
+        if !inst.web_server.enabled
+            || !matches!(
+                self.runtime(&inst.id).state,
+                ProcessState::Running | ProcessState::Starting
+            )
+        {
             return;
         }
         let id = inst.id.clone();
+        let generation = self.current_generation(&inst.id);
         let ws = inst.web_server.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -548,9 +645,12 @@ impl FrpManager {
                 && (200..300).contains(&code)
             {
                 let proxies = parse_status_json(&body);
-                let _ = tx.send(FrpEvent::StatusUpdated {
-                    instance_id: id,
-                    proxies,
+                let _ = tx.send(SequencedEvent {
+                    generation: Some(generation),
+                    event: FrpEvent::StatusUpdated {
+                        instance_id: id,
+                        proxies,
+                    },
                 });
                 on_done();
             }
@@ -600,15 +700,32 @@ impl FrpManager {
                     detail: format!("不可达: {e}"),
                 }),
             };
-            let _ = tx.send(event);
+            let _ = tx.send(SequencedEvent {
+                generation: None,
+                event,
+            });
             on_done();
         });
     }
 
-    /// Drain background events; returns all events processed this frame.
+    /// Drain background events; drops stale instance events from superseded runs.
     pub fn drain_events(&mut self) -> Vec<FrpEvent> {
         let mut out = Vec::new();
-        while let Ok(ev) = self.rx.try_recv() {
+        while let Ok(seq) = self.rx.try_recv() {
+            if let Some(ev_gen) = seq.generation {
+                let target_id = match &seq.event {
+                    FrpEvent::StateChanged { instance_id, .. }
+                    | FrpEvent::StatusUpdated { instance_id, .. } => Some(instance_id.as_str()),
+                    FrpEvent::Log(entry) => Some(entry.instance_id.as_str()),
+                    _ => None,
+                };
+                if let Some(id) = target_id
+                    && self.current_generation(id) != ev_gen
+                {
+                    continue;
+                }
+            }
+            let ev = seq.event;
             match &ev {
                 FrpEvent::StateChanged {
                     instance_id,
@@ -625,14 +742,28 @@ impl FrpManager {
                     }
                     if *state == ProcessState::Stopped {
                         rt.proxies.clear();
+                        rt.has_connection_error = false;
+                        rt.last_error = None;
+                        rt.started_at = None;
                     }
                 }
                 FrpEvent::Log(entry) => {
                     let buf = self.logs.entry(entry.instance_id.clone()).or_default();
                     push_ring(buf, entry.clone());
                     push_ring(&mut self.global_logs, entry.clone());
-                    if entry.level == LogLevel::Error {
-                        let rt = self.runtimes.entry(entry.instance_id.clone()).or_default();
+                    let lower = entry.message.to_ascii_lowercase();
+                    let rt = self.runtimes.entry(entry.instance_id.clone()).or_default();
+                    if lower.contains("login to server success")
+                        || lower.contains("start proxy success")
+                    {
+                        if rt.state == ProcessState::Starting {
+                            rt.state = ProcessState::Running;
+                        }
+                        if lower.contains("login to server success") {
+                            rt.has_connection_error = false;
+                            rt.last_error = None;
+                        }
+                    } else if entry.level == LogLevel::Error {
                         rt.has_connection_error = true;
                         rt.last_error = Some(entry.message.clone());
                     }
@@ -642,6 +773,9 @@ impl FrpManager {
                     proxies,
                 } => {
                     let rt = self.runtimes.entry(instance_id.clone()).or_default();
+                    if rt.state == ProcessState::Starting {
+                        rt.state = ProcessState::Running;
+                    }
                     rt.has_connection_error = proxies.iter().any(|p| !p.err.is_empty());
                     rt.proxies = proxies.clone();
                 }
@@ -690,8 +824,10 @@ fn spawn_log_reader<R: Read + Send + 'static>(
     reader: R,
     instance_id: String,
     instance_name: String,
-    tx: Sender<FrpEvent>,
+    generation: u64,
+    tx: Sender<SequencedEvent>,
     is_stderr: bool,
+    on_change: Arc<dyn Fn() + Send + Sync>,
 ) {
     thread::spawn(move || {
         let buf = BufReader::new(reader);
@@ -705,13 +841,23 @@ fn spawn_log_reader<R: Read + Send + 'static>(
             } else {
                 LogLevel::parse_line(trimmed)
             };
-            let _ = tx.send(FrpEvent::Log(LogEntry {
-                timestamp: now_hms(),
-                level,
-                instance_id: instance_id.clone(),
-                instance_name: instance_name.clone(),
-                message: trimmed.to_string(),
-            }));
+            let _ = tx.send(SequencedEvent {
+                generation: Some(generation),
+                event: FrpEvent::Log(LogEntry {
+                    timestamp: now_hms(),
+                    level,
+                    instance_id: instance_id.clone(),
+                    instance_name: instance_name.clone(),
+                    message: trimmed.to_string(),
+                }),
+            });
+            let lower = trimmed.to_ascii_lowercase();
+            if level == LogLevel::Error
+                || lower.contains("login to server success")
+                || lower.contains("start proxy success")
+            {
+                on_change();
+            }
         }
     });
 }
@@ -963,5 +1109,70 @@ mod tests {
         assert!(req.contains("GET /api/status HTTP/1.1"));
         assert!(req.contains("Authorization: Basic YWRtaW46cHc="));
         assert_eq!(parse_status_json(&body)[0].name, "ssh");
+    }
+
+    #[test]
+    fn stop_all_resets_error_runtimes_and_invalidates_stale_events() {
+        let store = ConfigStore::from_root(std::env::temp_dir().join("frp-desk-mgr-test-stop"));
+        let mut mgr = FrpManager::new(store);
+        let gen1 = mgr.bump_generation("inst-a");
+        mgr.runtimes.insert(
+            "inst-a".to_string(),
+            InstanceRuntime {
+                state: ProcessState::Error,
+                has_connection_error: true,
+                last_error: Some("exit code: 1".to_string()),
+                ..Default::default()
+            },
+        );
+        // Simulate a delayed exit event emitted before Stop All.
+        let _ = mgr.tx.send(SequencedEvent {
+            generation: Some(gen1),
+            event: FrpEvent::StateChanged {
+                instance_id: "inst-a".to_string(),
+                state: ProcessState::Error,
+                pid: None,
+                error: Some("stale crash".to_string()),
+            },
+        });
+
+        mgr.stop_all();
+        let events = mgr.drain_events();
+        assert!(events.is_empty(), "stale event must be dropped");
+        let rt = mgr.runtime("inst-a");
+        assert_eq!(rt.state, ProcessState::Stopped);
+        assert!(!rt.has_connection_error);
+        assert!(rt.last_error.is_none());
+    }
+
+    #[test]
+    fn login_success_promotes_starting_to_running_and_clears_error() {
+        let store = ConfigStore::from_root(std::env::temp_dir().join("frp-desk-mgr-test-login"));
+        let mut mgr = FrpManager::new(store);
+        let gen1 = mgr.bump_generation("inst-b");
+        mgr.runtimes.insert(
+            "inst-b".to_string(),
+            InstanceRuntime {
+                state: ProcessState::Starting,
+                has_connection_error: true,
+                last_error: Some("transient warning".to_string()),
+                ..Default::default()
+            },
+        );
+        let _ = mgr.tx.send(SequencedEvent {
+            generation: Some(gen1),
+            event: FrpEvent::Log(LogEntry {
+                timestamp: "12:00:00".to_string(),
+                level: LogLevel::Info,
+                instance_id: "inst-b".to_string(),
+                instance_name: "b".to_string(),
+                message: "[I] login to server success".to_string(),
+            }),
+        });
+        let _ = mgr.drain_events();
+        let rt = mgr.runtime("inst-b");
+        assert_eq!(rt.state, ProcessState::Running);
+        assert!(!rt.has_connection_error);
+        assert!(rt.last_error.is_none());
     }
 }

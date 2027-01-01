@@ -141,7 +141,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     });
 
                     ui.row().gap(8).items_center().children(|ui| {
-                        if running > 0 {
+                        let can_stop_all = running > 0 || app.has_pending_reconnects();
+                        if can_stop_all {
                             if ui
                                 .button(s.stop_all)
                                 .danger()
@@ -181,17 +182,28 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     s.kpi_proxies_hint,
                     Tone::Accent,
                 );
-                stat_card(
+                let err_hint = if errors > 0 {
+                    match lang {
+                        ResolvedLanguage::ZhCn => "点击查看错误详情",
+                        ResolvedLanguage::EnUs => "Click to view details",
+                    }
+                } else {
+                    s.kpi_errors_hint
+                };
+                if stat_card_interactive(
                     ui,
                     s.kpi_errors,
                     errors.to_string(),
-                    s.kpi_errors_hint,
+                    err_hint,
                     if errors > 0 {
                         Tone::Danger
                     } else {
                         Tone::Neutral
                     },
-                );
+                    errors > 0,
+                ) {
+                    app.open_error_details_sheet();
+                }
                 stat_card(ui, s.kpi_latency, latency_val, &latency_hint, latency_tone);
             });
 
@@ -245,7 +257,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     for inst in instances {
                         ui.key(&inst.id, |ui| {
                             let rt = app.manager.runtime(&inst.id);
-                            let is_running = rt.state == ProcessState::Running;
+                            let is_running =
+                                matches!(rt.state, ProcessState::Running | ProcessState::Starting);
                             let dot = state_color(ui, rt.state);
 
                             ui.column()
@@ -366,6 +379,17 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 }
 
 fn stat_card(ui: &mut Ui<'_>, label: &str, value: String, hint: &str, tone: Tone) {
+    let _ = stat_card_interactive(ui, label, value, hint, tone, false);
+}
+
+fn stat_card_interactive(
+    ui: &mut Ui<'_>,
+    label: &str,
+    value: String,
+    hint: &str,
+    tone: Tone,
+    clickable: bool,
+) -> bool {
     let t = ui.theme();
     let value_color = match tone {
         Tone::Success => t.success,
@@ -374,20 +398,33 @@ fn stat_card(ui: &mut Ui<'_>, label: &str, value: String, hint: &str, tone: Tone
         Tone::Accent => t.accent,
         Tone::Neutral => t.foreground,
     };
-    ui.column()
+    let hover_border = if tone == Tone::Danger {
+        t.danger
+    } else {
+        t.accent
+    };
+    let col = ui
+        .column()
         .p(16)
         .gap(6)
         .rounded_lg()
         .bg_surface()
         .bordered()
-        .shadow_sm()
-        .children(|ui| {
-            ui.text(label).text_size(12).muted().truncate();
-            ui.text(value)
-                .text_size(22)
-                .font_semibold()
-                .text_color(value_color)
-                .truncate();
-            ui.text(hint).text_size(11).muted().truncate();
-        });
+        .shadow_sm();
+    let col = if clickable {
+        col.border(1, hover_border.alpha(0.45))
+            .hover(|st| st.border(1, hover_border))
+    } else {
+        col
+    };
+    let (_, resp) = col.children_with_response(|ui| {
+        ui.text(label).text_size(12).muted().truncate();
+        ui.text(value)
+            .text_size(22)
+            .font_semibold()
+            .text_color(value_color)
+            .truncate();
+        ui.text(hint).text_size(11).muted().truncate();
+    });
+    clickable && resp.clicked()
 }

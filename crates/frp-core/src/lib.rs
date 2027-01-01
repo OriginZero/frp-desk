@@ -3,6 +3,7 @@ pub mod manager;
 pub mod model;
 pub mod release;
 pub mod storage;
+pub mod templates;
 pub mod toml_gen;
 pub mod traffic;
 pub mod updater;
@@ -19,6 +20,11 @@ pub use model::{
 };
 pub use release::{DownloadOptions, FrpRelease, InstallOutcome, InstalledFrpc};
 pub use storage::ConfigStore;
+pub use templates::{
+    BundleDraftItem, PROXY_TEMPLATES, ProxyTemplate, ProxyTemplateItem, TemplateCategory,
+    build_bundle_draft_items, build_proxies_from_bundle, build_proxy_from_single_template,
+    find_template, templates_in_category,
+};
 pub use toml_gen::{generate_frpc_toml, import_frpc_toml};
 pub use traffic::{
     TrafficCounters, TrafficRate, TrafficTracker, format_rate, parse_linux_proc_io,
