@@ -1,24 +1,69 @@
-# 项目约束与规范（FRPDesk）
+# AGENTS.md
 
-## 版本与发布规则
+This file is the entry point for AI coding agents working in this repository. Keep it small and actionable: every rule below is concise and reflects the actual layout and constraints of FRPDesk.
 
-1. **正式版本（Release）**
-   - Git 标签格式：`vMAJOR.MINOR.PATCH`（例如 `v0.1.0`）
-   - 同步更新根 `Cargo.toml` 的 `[workspace.package].version`（遵守 SemVer 3 段格式，不把日期段写进 `Cargo.toml`）。
-2. **预发布版本（Pre-release）**
-   - 推荐格式：`vMAJOR.MINOR.PATCH.YYYYMMDDHHMM`（例如 `v0.0.2.202701011604`，支持同一天发布多个测试包）
-   - 也兼容 8 位日期 `vMAJOR.MINOR.PATCH.YYYYMMDD`（如 `v0.0.2.20270101`）与标准 SemVer 预发布格式 `vMAJOR.MINOR.PATCH-<label>`（如 `v0.1.0-rc.1`）
-   - `v0.0.*`、带 `-<label>` 后缀、以及带 4 段 8 位日期 / 12 位时间戳 `.YYYYMMDD[HHMM]` 的标签都会被 [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动标记为 GitHub **Pre-release**。
-3. **打包兼容性约束**
-   - GitHub Tag 与发布包文件名保留完整版本号（例如 `frp-desk_0.0.2.202701011604_windows_amd64.msi`）。
-   - **Windows WiX MSI** 的 `Version` 字段只接受 `<= 65535` 的数字段，流水线会自动剥离 `-<label>` 和第 4 段时间戳 `.YYYYMMDD[HHMM]`，仅传入 3 段 `MAJOR.MINOR.PATCH`（如 `0.0.2`）。
-   - 发布前需通过 `cargo fmt --all -- --check`、`cargo test -p frp-core` 和 `cargo check --workspace`。
+## Start Here
 
-## 配置目录约定
+Read only the part your change touches. Before modifying an area, inspect its row:
 
-- 所有平台（Windows / macOS / Linux）统一使用用户主目录下的 `~/.frpdesk/`：
-  - `config.json`（应用配置）
-  - `runtime/`（各实例生成的 `frpc.toml`）
-  - `logs/`（日志目录）
-  - `bin/`（托管下载的 `frpc` 多版本内核）
-- 系统开机自启注册项除外，必须遵循各操作系统规范位置（Windows `HKCU\...\Run`、macOS `~/Library/LaunchAgents/`、Linux `~/.config/autostart/`）。
+| Change | Read |
+| --- | --- |
+| Workspace versions, deps, profiles | [Cargo.toml](Cargo.toml) |
+| Config models, serialization, defaults | [crates/frp-core/src/model.rs](crates/frp-core/src/model.rs) |
+| `frpc.toml` generation and import | [crates/frp-core/src/toml_gen.rs](crates/frp-core/src/toml_gen.rs) |
+| Config directory & persistence (`~/.frpdesk/`) | [crates/frp-core/src/storage.rs](crates/frp-core/src/storage.rs) |
+| `frpc` subprocess lifecycle, logs, admin API, TCP probes | [crates/frp-core/src/manager.rs](crates/frp-core/src/manager.rs) |
+| Official `frp` release downloads, CDN proxies, SHA-256 verification | [crates/frp-core/src/release.rs](crates/frp-core/src/release.rs) |
+| App update checker & version comparison | [crates/frp-core/src/updater.rs](crates/frp-core/src/updater.rs) |
+| OS launch-at-login integration | [crates/frp-core/src/autostart.rs](crates/frp-core/src/autostart.rs) |
+| App state, tray, single-instance, background events | [crates/frp-desk/src/app.rs](crates/frp-desk/src/app.rs), [crates/frp-desk/src/main.rs](crates/frp-desk/src/main.rs) |
+| Themes, accent colors, window & tray icon | [crates/frp-desk/src/theme.rs](crates/frp-desk/src/theme.rs), [crates/frp-desk/src/icon.rs](crates/frp-desk/src/icon.rs), [assets/icon.svg](assets/icon.svg) |
+| UI pages, navigation shell, slide-out sheets | [crates/frp-desk/src/views/](crates/frp-desk/src/views/) |
+| CI, packaging, release tagging | [.github/workflows/release.yml](.github/workflows/release.yml), [packaging/windows/](packaging/windows/) |
+| Bilingual docs | [README.md](README.md), [README_zh.md](README_zh.md) |
+
+## Highest Priority Rules
+
+- Implement explicitly requested, scoped, low-risk changes directly. Ask only when ambiguity, destructive impact, extra authority, or scope expansion could change the outcome.
+- The request sets the scope: keep edits surgical, keep scratch files out of the repository, and report unrequested follow-ups in your summary instead of making unrelated refactors.
+- Keep `crates/frp-core` completely free of UI dependencies. All UI rendering belongs in `crates/frp-desk` using CPUI (`0.5.0`, pure CPU rendering, no GPU/WebView dependency).
+- Keep background I/O (network requests, `frpc` subprocess management, TCP probes, file dialogs) off the UI thread. Always wake the CPUI host via `Waker` after sending background events so the idle window updates promptly.
+- Keep `[profile.dev.package."*"] opt-level = 2` in [Cargo.toml](Cargo.toml) so CPU rendering stays smooth in debug builds.
+- Keep `rustls` on `ring` (do not switch to `aws-lc-rs`) to avoid introducing CMake/NASM build requirements across platforms.
+- Never hardcode `timeout_global` on streaming downloads in [release.rs](crates/frp-core/src/release.rs); use staged timeouts (`timeout_connect`, `timeout_recv_response`, `timeout_per_read`) and `Accept-Encoding: identity` so large downloads do not fail mid-stream.
+- Terminate and reap every spawned `frpc` child process on stop and application exit (`Drop` and quit handlers).
+- A comment should explain only what the code cannot say; never narrate diffs or leave commented-out code.
+- Commits follow Conventional Commits (`feat`, `fix`, `style`, `docs`, `chore`, etc.) in small, logical steps, with no `Co-authored-by` trailer for coding agents.
+- Never commit machine-local identifiers: user names, absolute checkout paths, host names, server IPs, credentials, or personal emails. Use `$HOME`, repository-relative paths, or placeholders.
+- Keep [README.md](README.md) and [README_zh.md](README_zh.md) in sync when user-facing features, badges, or build steps change.
+
+## Storage & Platform Rules
+
+- Store all application data under `$HOME/.frpdesk/` (`%USERPROFILE%\.frpdesk` on Windows, `~/.frpdesk` on macOS and Linux):
+  - `config.json` — application preferences and instance/proxy profiles
+  - `runtime/` — generated per-instance `frpc.toml` files
+  - `logs/` — persistent log directory
+  - `bin/` — locally managed `frpc` binaries by version
+- OS autostart entries are the sole exception and must stay in their OS-defined locations (Windows `HKCU\...\Run`, macOS `~/Library/LaunchAgents/`, Linux `~/.config/autostart/`).
+- New `AppConfig` fields must carry `#[serde(default)]` to preserve compatibility with existing `config.json` files.
+- Keep `assets/icon.svg`, `assets/icon.png`, `assets/icon.ico`, and the procedural SDF renderer in [crates/frp-desk/src/icon.rs](crates/frp-desk/src/icon.rs) visually consistent.
+
+## Versioning & Release Rules
+
+- **Stable release**: Git tag `vMAJOR.MINOR.PATCH` (e.g., `v0.1.0`). Update `[workspace.package].version` in [Cargo.toml](Cargo.toml) using 3-segment SemVer only (never put a timestamp in `Cargo.toml`).
+- **Pre-release**: Preferred tag format `vMAJOR.MINOR.PATCH.YYYYMMDDHHMM` (e.g., `v0.0.3.202701011700`) so multiple builds can ship on the same day. Also accepts `vMAJOR.MINOR.PATCH.YYYYMMDD` and SemVer `vMAJOR.MINOR.PATCH-<label>`.
+- [.github/workflows/release.yml](.github/workflows/release.yml) validates tag format and automatically marks `v0.0.*`, `-<label>`, and `.YYYYMMDD[HHMM]` tags as GitHub **Pre-release**.
+- Release tags and artifact filenames keep the full version string (e.g., `frp-desk_0.0.3.202701011700_windows_amd64.msi`). For **Windows WiX MSI**, the pipeline strips `-<label>` and the 4th timestamp segment to 3-segment `MAJOR.MINOR.PATCH` because MSI version fields must be `<= 65535`.
+
+## Verification
+
+Run the checks matching what you changed before committing or tagging a release:
+
+```bash
+cargo fmt --all -- --check
+cargo test -p frp-core
+cargo check --workspace
+```
+
+- When a required local linker or toolchain (such as MSVC `link.exe` on Windows) is unavailable, state clearly which check was skipped or where it was executed instead.
+- Do not fabricate test results or release artifacts; CI in [.github/workflows/release.yml](.github/workflows/release.yml) runs the full check and multi-platform build matrix.
