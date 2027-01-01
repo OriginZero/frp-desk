@@ -12,6 +12,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
     let lang = app.lang();
     let s = app.s();
+    let logo = app.logo.clone();
 
     ui.scroll().fill().children(|ui| {
         ui.column()
@@ -24,16 +25,28 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 settings_card(ui, s.card_appearance, s.card_appearance_desc, |ui| {
                     ui.row()
                         .w_fill()
+                        .p(12)
+                        .gap(12)
+                        .rounded_md()
+                        .bg_muted()
                         .items_center()
                         .justify_between()
                         .children(|ui| {
-                            ui.text(s.language_label).font_medium();
+                            ui.row().gap(12).items_center().children(|ui| {
+                                ui.icon(IconName::Globe)
+                                    .size(18)
+                                    .text_color(t.muted_foreground);
+                                ui.column().gap(2).children(|ui| {
+                                    ui.text(s.language_label).font_medium();
+                                    ui.text(s.language_desc).text_size(12).muted();
+                                });
+                            });
                             let lang_opts: Vec<(Language, String)> = Language::ALL
                                 .into_iter()
                                 .map(|opt| (opt, i18n::language_label(opt, lang)))
                                 .collect();
                             let prev_lang = app.config.language;
-                            ui.select(&mut app.config.language, &lang_opts).w(210);
+                            ui.select(&mut app.config.language, &lang_opts).w(220);
                             if app.config.language != prev_lang {
                                 app.mark_language_dirty();
                             }
@@ -456,8 +469,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     if let Some(upd) = trigger_download {
                         app.download_app_update(upd, ui.waker());
                     }
-                    if trigger_open_installer {
-                        app.open_downloaded_update();
+                    if trigger_open_installer && app.open_downloaded_update() {
+                        ui.quit();
                     }
                     if trigger_open_dir {
                         app.open_updates_dir();
@@ -771,14 +784,20 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
                 // About card
                 settings_card(ui, s.card_about, s.card_about_desc, |ui| {
-                    ui.row().w_fill().gap(10).items_center().children(|ui| {
-                        ui.badge(format!("v{}", env!("CARGO_PKG_VERSION")))
-                            .primary();
-                        ui.badge(s.about_badge);
+                    ui.row().w_fill().gap(14).items_center().children(|ui| {
+                        ui.image(&logo).size(48, 48).alt("FRPDesk");
+                        ui.column().gap(6).children(|ui| {
+                            ui.row().gap(8).items_center().children(|ui| {
+                                ui.heading("FRPDesk").text_size(16).font_semibold();
+                                ui.badge(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                    .primary();
+                                ui.badge(s.about_badge);
+                            });
+                            ui.text(s.about_platforms)
+                                .text_size(12)
+                                .text_color(t.muted_foreground);
+                        });
                     });
-                    ui.text(s.about_platforms)
-                        .text_size(12)
-                        .text_color(t.muted_foreground);
                 });
             });
     });

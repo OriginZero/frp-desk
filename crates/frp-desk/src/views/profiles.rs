@@ -109,7 +109,6 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 .bg_surface()
                                 .bordered()
                                 .shadow_sm()
-                                .overflow_hidden()
                                 .children(|ui| {
                                     ui.row().w_fill().items_center().justify_between().children(
                                         |ui| {

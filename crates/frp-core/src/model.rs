@@ -337,7 +337,7 @@ impl ProxyType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransportConfig {
     pub protocol: TransportProtocol,
     pub tls_enable: bool,
@@ -356,7 +356,7 @@ impl Default for TransportConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebServerConfig {
     pub enabled: bool,
     pub addr: String,
@@ -384,7 +384,7 @@ impl Default for WebServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogConfig {
     pub level: String,
     pub max_days: u32,
@@ -665,5 +665,32 @@ mod tests {
         );
         assert_eq!(Language::ZhCn.resolve(&["en-US"]), ResolvedLanguage::ZhCn);
         assert_eq!(Language::EnUs.resolve(&["zh-CN"]), ResolvedLanguage::EnUs);
+    }
+
+    #[test]
+    fn formats_proxy_public_endpoints() {
+        let mut tcp = ProxyConfig::new("ssh", ProxyType::Tcp, 22);
+        tcp.remote_port = Some(6022);
+        assert_eq!(
+            tcp.public_endpoint("frp.example.com"),
+            "frp.example.com:6022"
+        );
+
+        let mut http = ProxyConfig::new("web", ProxyType::Http, 8080);
+        http.custom_domains = vec!["app.example.com".to_string()];
+        assert_eq!(
+            http.public_endpoint("frp.example.com"),
+            "http://app.example.com"
+        );
+
+        let mut https = ProxyConfig::new("nas", ProxyType::Https, 5001);
+        https.subdomain = "nas".to_string();
+        assert_eq!(
+            https.public_endpoint("example.com"),
+            "https://nas.example.com"
+        );
+
+        let stcp = ProxyConfig::new("db", ProxyType::Stcp, 5432);
+        assert_eq!(stcp.public_endpoint("frp.example.com"), "stcp://db");
     }
 }

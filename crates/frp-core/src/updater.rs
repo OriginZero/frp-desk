@@ -510,9 +510,14 @@ fn fetch_expected_sha256(release: &AppUpdateRelease, opts: &DownloadOptions) -> 
 /// Open a downloaded installer, directory, or URL with the system default handler.
 pub fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let status = Command::new("cmd")
-        .args(["/C", "start", "", target])
-        .spawn();
+    let status = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    };
     #[cfg(target_os = "macos")]
     let status = Command::new("open").arg(target).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -525,6 +530,40 @@ pub fn open_with_system(target: &str) -> Result<(), String> {
 
 pub fn open_path(path: &Path) -> Result<(), String> {
     open_with_system(&path.display().to_string())
+}
+
+/// Returns true for Windows installer packages that require exiting the running binary first.
+pub fn is_windows_installer(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("exe") | Some("msi")
+    )
+}
+
+/// Launch a downloaded installer directly (`.exe` / `.msi` on Windows) or via system handler.
+pub fn launch_installer(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase());
+        let spawned = match ext.as_deref() {
+            Some("msi") => Command::new("msiexec").arg("/i").arg(path).spawn(),
+            Some("exe") => Command::new(path).spawn(),
+            _ => return open_path(path),
+        };
+        return spawned
+            .map(|_| ())
+            .map_err(|e| format!("无法启动安装程序 {}: {e}", path.display()));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        open_path(path)
+    }
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -597,5 +636,21 @@ mod tests {
     fn formats_unix_timestamp() {
         // 2027-01-01 07:37:00 UTC == 01-01 15:37 in UTC+8
         assert_eq!(format_check_time(1_798_789_020), "01-01 15:37");
+    }
+
+    #[test]
+    fn detects_windows_installer_extensions() {
+        assert!(is_windows_installer(Path::new(
+            "frp-desk_0.0.4_windows_amd64-setup.exe"
+        )));
+        assert!(is_windows_installer(Path::new(
+            "frp-desk_0.0.4_windows_amd64.MSI"
+        )));
+        assert!(!is_windows_installer(Path::new(
+            "frp-desk_0.0.4_darwin_arm64.dmg"
+        )));
+        assert!(!is_windows_installer(Path::new(
+            "frp-desk_0.0.4_linux_amd64.AppImage"
+        )));
     }
 }

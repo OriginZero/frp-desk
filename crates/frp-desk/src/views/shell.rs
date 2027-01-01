@@ -1,5 +1,5 @@
 use cpui::{IconName, Sizing, Ui};
-use frp_core::ThemeMode;
+use frp_core::{Language, ResolvedLanguage, ThemeMode};
 
 use crate::app::{FrpDeskApp, NavPage};
 use crate::views::{self, page_title};
@@ -60,7 +60,7 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         .bg(t.surface)
         .border_r(1, t.border)
         .children(|ui| {
-            // Brand header (draggable for integrated title bar)
+            // Brand header (icon + title only, draggable for integrated title bar)
             ui.row()
                 .w_fill()
                 .px(8)
@@ -69,22 +69,8 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 .items_center()
                 .drag_window()
                 .children(|ui| {
-                    ui.row()
-                        .w(34)
-                        .h(34)
-                        .rounded(10)
-                        .bg(t.accent)
-                        .items_center()
-                        .justify_center()
-                        .children(|ui| {
-                            ui.icon(IconName::Zap)
-                                .size(18)
-                                .text_color(t.accent_foreground);
-                        });
-                    ui.column().gap(1).children(|ui| {
-                        ui.heading("FRPDesk").text_size(16).font_bold();
-                        ui.text(app.s().app_subtitle).text_size(11).muted();
-                    });
+                    ui.image(&app.logo).size(32, 32).alt("FRPDesk");
+                    ui.heading("FRPDesk").text_size(17).font_bold();
                 });
 
             ui.separator();
@@ -176,6 +162,17 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 ThemeMode::Dark
                             };
                             app.mark_theme_dirty();
+                        }
+                        let lang_btn = match app.lang() {
+                            ResolvedLanguage::ZhCn => "EN",
+                            ResolvedLanguage::EnUs => "中文",
+                        };
+                        if ui.button(lang_btn).small().ghost().clicked() {
+                            app.config.language = match app.lang() {
+                                ResolvedLanguage::ZhCn => Language::EnUs,
+                                ResolvedLanguage::EnUs => Language::ZhCn,
+                            };
+                            app.mark_language_dirty();
                         }
                     });
                 });

@@ -5,6 +5,7 @@ pub mod release;
 pub mod storage;
 pub mod toml_gen;
 pub mod updater;
+pub mod validate;
 
 pub use manager::{
     FrpEvent, FrpManager, InstanceRuntime, LogEntry, LogLevel, ProbeResult, ProcessState,
@@ -19,3 +20,7 @@ pub use release::{DownloadOptions, FrpRelease, InstallOutcome, InstalledFrpc};
 pub use storage::ConfigStore;
 pub use toml_gen::{generate_frpc_toml, import_frpc_toml};
 pub use updater::{AppUpdateRelease, UpdateCheckResult, UpdateDownloadOutcome};
+pub use validate::{
+    MAX_RECONNECT_ATTEMPTS, ValidationError, reconnect_delay_secs, requires_restart,
+    validate_instance, validate_proxy,
+};

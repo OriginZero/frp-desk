@@ -4,18 +4,18 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cpui::{App, AppControl, Options, Tone, Ui, Waker, Window};
+use cpui::{App, AppControl, Bitmap, Options, Tone, Ui, Waker, Window};
 use cpui_desktop::{SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use frp_core::{
     AppConfig, AppUpdateRelease, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease,
-    InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel, ProbeResult, ProcessState,
-    ProxyConfig, ProxyType, ResolvedLanguage, UpdateCheckResult, UpdateDownloadOutcome, autostart,
-    import_frpc_toml, release, updater,
+    InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel, MAX_RECONNECT_ATTEMPTS, ProbeResult,
+    ProcessState, ProxyConfig, ProxyType, ResolvedLanguage, UpdateCheckResult,
+    UpdateDownloadOutcome, autostart, import_frpc_toml, reconnect_delay_secs, release, updater,
 };
 
 use crate::APP_ID;
 use crate::i18n;
-use crate::icon::{IconBadge, app_icon};
+use crate::icon::{IconBadge, app_icon, logo_bitmap};
 use crate::theme::{appearance_from_mode, build_themes};
 use crate::views;
 
@@ -85,6 +85,7 @@ pub struct FrpDeskApp {
 
     pub page: NavPage,
     pub sheet: ActiveSheet,
+    pub sheet_error: Option<String>,
     pub sheet_open_pending: bool,
     pub sheet_close_pending: bool,
 
@@ -119,6 +120,9 @@ pub struct FrpDeskApp {
     pub update_error: Option<String>,
     update_rx: Option<Receiver<UpdateBgMsg>>,
     auto_update_triggered: bool,
+    auto_start_triggered: bool,
+    reconnect_due: HashMap<String, (Instant, u32)>,
+    reconnect_attempts: HashMap<String, u32>,
     pub autostart_enabled: bool,
     pub toasts: Vec<ToastMsg>,
     next_toast_id: u64,
@@ -129,6 +133,7 @@ pub struct FrpDeskApp {
     ui_waker: Option<Waker>,
 
     // Desktop integration
+    pub logo: Bitmap,
     single: Option<SingleInstance>,
     tray: Option<Tray>,
     tray_tried: bool,
@@ -190,6 +195,7 @@ impl FrpDeskApp {
             manager,
             page: NavPage::Dashboard,
             sheet: ActiveSheet::None,
+            sheet_error: None,
             sheet_open_pending: false,
             sheet_close_pending: false,
             pending_delete_instance: None,
@@ -218,6 +224,9 @@ impl FrpDeskApp {
             update_error: None,
             update_rx: None,
             auto_update_triggered: false,
+            auto_start_triggered: false,
+            reconnect_due: HashMap::new(),
+            reconnect_attempts: HashMap::new(),
             autostart_enabled,
             toasts: Vec::new(),
             next_toast_id: 1,
@@ -226,6 +235,7 @@ impl FrpDeskApp {
             last_icon_badge: IconBadge::Idle,
             last_running_count: 0,
             ui_waker: None,
+            logo: logo_bitmap(96),
             single,
             tray: None,
             tray_tried: false,
@@ -424,11 +434,31 @@ impl FrpDeskApp {
         });
     }
 
-    pub fn open_downloaded_update(&mut self) {
-        if let Some(path) = self.downloaded_update_path.clone()
-            && let Err(e) = updater::open_path(&path)
-        {
-            self.notify(Tone::Danger, e);
+    pub fn open_downloaded_update(&mut self) -> bool {
+        let Some(path) = self.downloaded_update_path.clone() else {
+            return false;
+        };
+        let exit_for_install = cfg!(target_os = "windows") && updater::is_windows_installer(&path);
+        match updater::launch_installer(&path) {
+            Ok(()) => {
+                if exit_for_install {
+                    // Stop child processes and release tray/single-instance lock immediately
+                    // after launching so the installer can overwrite the running executable.
+                    self.manager.stop_all();
+                    self.tray = None;
+                    self.single = None;
+                    self.quitting = true;
+                    if let Some(waker) = &self.ui_waker {
+                        waker.wake();
+                    }
+                    return true;
+                }
+                false
+            }
+            Err(e) => {
+                self.notify(Tone::Danger, e);
+                false
+            }
         }
     }
 
@@ -502,6 +532,8 @@ impl FrpDeskApp {
     }
 
     pub fn stop_instance_by_id(&mut self, id: &str) {
+        self.reconnect_due.remove(id);
+        self.reconnect_attempts.remove(id);
         let Some(name) = self
             .config
             .instances
@@ -517,6 +549,32 @@ impl FrpDeskApp {
             ResolvedLanguage::EnUs => format!("Stopped \"{name}\""),
         };
         self.notify(Tone::Neutral, msg);
+    }
+
+    pub fn restart_instance_by_id(&mut self, id: &str) {
+        self.reconnect_due.remove(id);
+        self.reconnect_attempts.remove(id);
+        let Some(inst) = self.config.instances.iter().find(|i| i.id == id).cloned() else {
+            return;
+        };
+        self.manager.stop_instance(&inst.id, &inst.name);
+        match self.manager.start_instance(
+            &inst,
+            &self.config.frpc_binary_path,
+            &self.config.managed_frpc_version,
+        ) {
+            Ok(()) => {
+                self.probe_instance_once(&inst);
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => format!("已重启「{}」使新配置生效", inst.name),
+                    ResolvedLanguage::EnUs => {
+                        format!("Restarted \"{}\" to apply settings", inst.name)
+                    }
+                };
+                self.notify(Tone::Success, msg);
+            }
+            Err(e) => self.notify(Tone::Danger, e),
+        }
     }
 
     pub fn start_all(&mut self) {
@@ -550,6 +608,8 @@ impl FrpDeskApp {
     }
 
     pub fn stop_all(&mut self) {
+        self.reconnect_due.clear();
+        self.reconnect_attempts.clear();
         self.manager.stop_all();
         self.notify(Tone::Neutral, self.s().toast_all_stopped);
     }
@@ -562,6 +622,7 @@ impl FrpDeskApp {
     }
 
     pub fn open_new_instance_sheet(&mut self) {
+        self.sheet_error = None;
         let admin_port = self.config.next_admin_port();
         let draft = InstanceConfig::new(self.s().new_server_default, "127.0.0.1", 7000, admin_port);
         let port_text = draft.server_port.to_string();
@@ -581,6 +642,7 @@ impl FrpDeskApp {
     }
 
     pub fn open_edit_instance_sheet(&mut self, id: &str, tab: InstanceTab) {
+        self.sheet_error = None;
         let Some(draft) = self.config.instances.iter().find(|i| i.id == id).cloned() else {
             return;
         };
@@ -601,6 +663,7 @@ impl FrpDeskApp {
     }
 
     pub fn open_new_proxy_sheet(&mut self, instance_id: String) {
+        self.sheet_error = None;
         let draft = ProxyConfig::new("new-proxy", ProxyType::Tcp, 8080);
         let local_port_text = draft.local_port.to_string();
         let remote_port_text = draft.remote_port.map(|p| p.to_string()).unwrap_or_default();
@@ -616,6 +679,7 @@ impl FrpDeskApp {
     }
 
     pub fn open_edit_proxy_sheet(&mut self, instance_id: &str, proxy_id: &str) {
+        self.sheet_error = None;
         let Some(inst) = self.config.instances.iter().find(|i| i.id == instance_id) else {
             return;
         };
@@ -637,6 +701,7 @@ impl FrpDeskApp {
     }
 
     pub fn open_instance_logs_sheet(&mut self, id: &str) {
+        self.sheet_error = None;
         let Some(inst) = self.config.instances.iter().find(|i| i.id == id) else {
             return;
         };
@@ -961,22 +1026,157 @@ impl FrpDeskApp {
                     self.probes.insert(res.proxy_id.clone(), res);
                 }
                 FrpEvent::StateChanged {
-                    error: Some(err), ..
+                    instance_id,
+                    state: ProcessState::Error,
+                    error,
+                    ..
                 } => {
-                    self.notify(Tone::Danger, err);
+                    if let Some(err) = error {
+                        self.notify(Tone::Danger, err);
+                    }
+                    self.schedule_reconnect(&instance_id);
+                }
+                FrpEvent::StateChanged {
+                    instance_id,
+                    state: ProcessState::Stopped,
+                    ..
+                } => {
+                    self.reconnect_due.remove(&instance_id);
                 }
                 _ => {}
             }
         }
 
-        // Poll /api/status every 3 seconds for running instances.
+        // Execute due auto-reconnects.
+        let now = Instant::now();
+        let due_ids: Vec<(String, u32)> = self
+            .reconnect_due
+            .iter()
+            .filter(|(_, (when, _))| now >= *when)
+            .map(|(id, (_, attempt))| (id.clone(), *attempt))
+            .collect();
+        for (id, attempt) in due_ids {
+            self.reconnect_due.remove(&id);
+            let Some(inst) = self.config.instances.iter().find(|i| i.id == id).cloned() else {
+                continue;
+            };
+            if !inst.auto_reconnect || self.manager.runtime(&id).state == ProcessState::Running {
+                continue;
+            }
+            let log_msg = match self.active_lang {
+                ResolvedLanguage::ZhCn => {
+                    format!(
+                        "[{}] 自动重连（第 {attempt}/{MAX_RECONNECT_ATTEMPTS} 次）…",
+                        inst.name
+                    )
+                }
+                ResolvedLanguage::EnUs => {
+                    format!(
+                        "[{}] Auto-reconnecting (attempt {attempt}/{MAX_RECONNECT_ATTEMPTS})…",
+                        inst.name
+                    )
+                }
+            };
+            self.manager.push_global(LogLevel::Warn, log_msg);
+            if let Err(err) = self.manager.start_instance(
+                &inst,
+                &self.config.frpc_binary_path,
+                &self.config.managed_frpc_version,
+            ) {
+                self.notify(Tone::Danger, err);
+                self.schedule_reconnect(&id);
+            } else {
+                self.probe_instance_once(&inst);
+            }
+        }
+
+        // Reset retry counters once an instance stays running for 30+ seconds.
+        let now_secs = updater::now_unix_secs();
+        for inst in &self.config.instances {
+            let rt = self.manager.runtime(&inst.id);
+            if rt.state == ProcessState::Running
+                && let Some(started) = rt.started_at
+                && now_secs.saturating_sub(started) >= 30
+            {
+                self.reconnect_attempts.remove(&inst.id);
+            }
+        }
+
+        // Poll /api/status every 3 seconds for running instances and wake UI on update.
         if self.last_poll.elapsed() >= Duration::from_secs(3) {
             self.last_poll = Instant::now();
             for inst in &self.config.instances {
                 if self.manager.runtime(&inst.id).state == ProcessState::Running {
-                    self.manager.refresh_status(inst);
+                    let wake = self.ui_waker.clone();
+                    self.manager.refresh_status_with_notify(inst, move || {
+                        if let Some(w) = wake {
+                            w.wake();
+                        }
+                    });
                 }
             }
+        }
+    }
+
+    fn schedule_reconnect(&mut self, instance_id: &str) {
+        let Some(inst) = self.config.instances.iter().find(|i| i.id == instance_id) else {
+            return;
+        };
+        if !inst.auto_reconnect {
+            return;
+        }
+        let next_attempt = self
+            .reconnect_attempts
+            .get(instance_id)
+            .copied()
+            .unwrap_or(0)
+            + 1;
+        if next_attempt > MAX_RECONNECT_ATTEMPTS {
+            let msg = match self.active_lang {
+                ResolvedLanguage::ZhCn => {
+                    format!(
+                        "[{}] 自动重连已达上限（{MAX_RECONNECT_ATTEMPTS} 次），请检查配置或日志",
+                        inst.name
+                    )
+                }
+                ResolvedLanguage::EnUs => {
+                    format!(
+                        "[{}] Auto-reconnect limit reached ({MAX_RECONNECT_ATTEMPTS}); check config or logs",
+                        inst.name
+                    )
+                }
+            };
+            self.manager.push_global(LogLevel::Error, msg.clone());
+            self.notify(Tone::Danger, msg);
+            return;
+        }
+        let delay = reconnect_delay_secs(next_attempt);
+        self.reconnect_attempts
+            .insert(instance_id.to_string(), next_attempt);
+        self.reconnect_due.insert(
+            instance_id.to_string(),
+            (Instant::now() + Duration::from_secs(delay), next_attempt),
+        );
+        let msg = match self.active_lang {
+            ResolvedLanguage::ZhCn => {
+                format!(
+                    "[{}] 将在 {delay}s 后自动重连（第 {next_attempt}/{MAX_RECONNECT_ATTEMPTS} 次）",
+                    inst.name
+                )
+            }
+            ResolvedLanguage::EnUs => {
+                format!(
+                    "[{}] Reconnecting in {delay}s (attempt {next_attempt}/{MAX_RECONNECT_ATTEMPTS})",
+                    inst.name
+                )
+            }
+        };
+        self.manager.push_global(LogLevel::Warn, msg);
+        if let Some(waker) = self.ui_waker.clone() {
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(delay));
+                waker.wake();
+            });
         }
     }
 
@@ -1085,6 +1285,8 @@ impl App for FrpDeskApp {
                 .confirm(s.delete)
                 .danger();
             if dlg.confirmed() {
+                self.reconnect_due.remove(&id);
+                self.reconnect_attempts.remove(&id);
                 self.manager.stop_instance(&id, &name);
                 self.config.instances.retain(|i| i.id != id);
                 self.save_config();
@@ -1142,6 +1344,41 @@ impl App for FrpDeskApp {
         }
         self.process_events();
         self.sync_tray(app.waker());
+
+        // Auto-start instances flagged with `auto_start = true` once on launch.
+        if !self.auto_start_triggered {
+            self.auto_start_triggered = true;
+            if self.binary_status.is_some() {
+                let to_start: Vec<InstanceConfig> = self
+                    .config
+                    .instances
+                    .iter()
+                    .filter(|i| i.auto_start)
+                    .cloned()
+                    .collect();
+                for inst in to_start {
+                    if let Err(err) = self.manager.start_instance(
+                        &inst,
+                        &self.config.frpc_binary_path,
+                        &self.config.managed_frpc_version,
+                    ) {
+                        self.notify(Tone::Danger, err);
+                    } else {
+                        self.probe_instance_once(&inst);
+                    }
+                }
+            } else if self.config.instances.iter().any(|i| i.auto_start) {
+                let msg = match self.active_lang {
+                    ResolvedLanguage::ZhCn => {
+                        "存在设置为自动连接的实例，但未检测到 FRPC 可执行文件"
+                    }
+                    ResolvedLanguage::EnUs => {
+                        "Auto-start instances configured, but FRPC binary was not found"
+                    }
+                };
+                self.manager.push_global(LogLevel::Warn, msg);
+            }
+        }
 
         // Auto-check updates once every 24h when enabled.
         if !self.auto_update_triggered {

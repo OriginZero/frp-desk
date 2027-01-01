@@ -96,6 +96,12 @@ pub struct InstanceRuntime {
     pub proxies: Vec<ProxyRuntimeStatus>,
 }
 
+impl InstanceRuntime {
+    pub fn proxy_status(&self, proxy_name: &str) -> Option<&ProxyRuntimeStatus> {
+        self.proxies.iter().find(|p| p.name == proxy_name)
+    }
+}
+
 impl Default for InstanceRuntime {
     fn default() -> Self {
         Self {
@@ -514,6 +520,15 @@ impl FrpManager {
 
     /// Poll `GET /api/status` on a running instance without blocking the UI.
     pub fn refresh_status(&self, inst: &InstanceConfig) {
+        self.refresh_status_with_notify(inst, || {});
+    }
+
+    /// Poll `GET /api/status` and call `on_done` so the UI host refreshes immediately.
+    pub fn refresh_status_with_notify(
+        &self,
+        inst: &InstanceConfig,
+        on_done: impl FnOnce() + Send + 'static,
+    ) {
         if !inst.web_server.enabled || self.runtime(&inst.id).state != ProcessState::Running {
             return;
         }
@@ -529,6 +544,7 @@ impl FrpManager {
                     instance_id: id,
                     proxies,
                 });
+                on_done();
             }
         });
     }
@@ -827,4 +843,91 @@ fn now_hms() -> String {
     let m = (secs % 3600) / 60;
     let s = secs % 60;
     format!("{h:02}:{m:02}:{s:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn parses_log_levels_correctly() {
+        assert_eq!(LogLevel::parse_line("[I] proxy started"), LogLevel::Info);
+        assert_eq!(LogLevel::parse_line("[W] retry soon"), LogLevel::Warn);
+        assert_eq!(LogLevel::parse_line("警告: 延迟偏高"), LogLevel::Warn);
+        assert_eq!(
+            LogLevel::parse_line("[E] login to server failed: timeout"),
+            LogLevel::Error
+        );
+        assert_eq!(LogLevel::parse_line("连接失败"), LogLevel::Error);
+    }
+
+    #[test]
+    fn encodes_base64_rfc4648_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"frpdesk:secret"), "ZnJwZGVzazpzZWNyZXQ=");
+    }
+
+    #[test]
+    fn parses_frpc_status_json_and_lookup() {
+        let json = r#"{
+            "tcp": [
+                {"name": "ssh-home", "status": "running", "remote_addr": "1.2.3.4:6022", "err": ""},
+                {"name": "rdp", "status": "start error", "remoteAddr": "1.2.3.4:3389", "err": "port already used"}
+            ],
+            "https": [
+                {"name": "nas", "status": "running", "remote_addr": "nas.example.com", "err": ""}
+            ]
+        }"#;
+        let parsed = parse_status_json(json);
+        assert_eq!(parsed.len(), 3);
+
+        let rt = InstanceRuntime {
+            state: ProcessState::Running,
+            proxies: parsed,
+            ..Default::default()
+        };
+        assert_eq!(rt.proxy_status("ssh-home").unwrap().status, "running");
+        assert_eq!(rt.proxy_status("rdp").unwrap().err, "port already used");
+        assert_eq!(rt.proxy_status("rdp").unwrap().remote_addr, "1.2.3.4:3389");
+        assert!(rt.proxy_status("missing").is_none());
+        assert!(parse_status_json("not-json").is_empty());
+    }
+
+    #[test]
+    fn local_http_request_sends_basic_auth_and_reads_status() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut req_buf = [0u8; 1024];
+            let n = stream.read(&mut req_buf).unwrap();
+            let req = String::from_utf8_lossy(&req_buf[..n]).to_string();
+            let body =
+                r#"{"tcp":[{"name":"ssh","status":"running","remote_addr":":6022","err":""}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+            req
+        });
+
+        let ws = WebServerConfig {
+            enabled: true,
+            addr: "127.0.0.1".to_string(),
+            port,
+            user: "admin".to_string(),
+            password: "pw".to_string(),
+        };
+        let (code, body) = local_http_request(&ws, "GET", "/api/status").expect("http ok");
+        let req = handle.join().unwrap();
+        assert_eq!(code, 200);
+        assert!(req.contains("GET /api/status HTTP/1.1"));
+        assert!(req.contains("Authorization: Basic YWRtaW46cHc="));
+        assert_eq!(parse_status_json(&body)[0].name, "ssh");
+    }
 }

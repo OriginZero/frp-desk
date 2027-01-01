@@ -1,6 +1,7 @@
 use cpui::{IconName, Side, Sizing, Tone, Ui};
 use frp_core::{
     AuthMethod, ProcessState, ProxyType, ResolvedLanguage, TransportProtocol, generate_frpc_toml,
+    requires_restart, validate_instance, validate_proxy,
 };
 
 use crate::app::{ActiveSheet, FrpDeskApp, InstanceTab};
@@ -23,8 +24,17 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     ];
 
     let mut close_sheet = false;
-    let mut save_instance: Option<(bool, frp_core::InstanceConfig, bool)> = None;
-    let mut save_proxy: Option<(String, bool, frp_core::ProxyConfig)> = None;
+    let mut save_instance: Option<(
+        bool,
+        frp_core::InstanceConfig,
+        bool,
+        String,
+        String,
+        String,
+        String,
+    )> = None;
+    let mut save_proxy: Option<(String, bool, frp_core::ProxyConfig, String, String, String)> =
+        None;
     let mut clear_log_id: Option<String> = None;
 
     let (title, desc, width) = match &app.sheet {
@@ -58,6 +68,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         ActiveSheet::InstanceLogs { instance_id, .. } => app.manager.logs_for(Some(instance_id)),
         _ => Vec::new(),
     };
+    let sheet_error = app.sheet_error.clone();
 
     ui.sheet("main-sheet")
         .side(Side::Right)
@@ -76,6 +87,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
             } => {
                 ui.column().fill().gap(14).children(|ui| {
                     ui.tabs(tab, &instance_tabs).line();
+                    if let Some(err) = &sheet_error {
+                        ui.alert(err).danger();
+                    }
 
                     ui.scroll().w_fill().h(Sizing::FILL).children(|ui| {
                         ui.column().w_fill().gap(12).py(4).children(|ui| match tab {
@@ -204,26 +218,26 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 .icon(IconName::Refresh)
                                 .clicked()
                         {
-                            let mut saved = draft.clone();
-                            apply_instance_numbers(
-                                &mut saved,
-                                port_text,
-                                admin_port_text,
-                                hb_text,
-                                max_days_text,
-                            );
-                            save_instance = Some((*is_new, saved, true));
+                            save_instance = Some((
+                                *is_new,
+                                draft.clone(),
+                                true,
+                                port_text.clone(),
+                                admin_port_text.clone(),
+                                hb_text.clone(),
+                                max_days_text.clone(),
+                            ));
                         }
                         if ui.button(s.save).primary().icon(IconName::Check).clicked() {
-                            let mut saved = draft.clone();
-                            apply_instance_numbers(
-                                &mut saved,
-                                port_text,
-                                admin_port_text,
-                                hb_text,
-                                max_days_text,
-                            );
-                            save_instance = Some((*is_new, saved, false));
+                            save_instance = Some((
+                                *is_new,
+                                draft.clone(),
+                                false,
+                                port_text.clone(),
+                                admin_port_text.clone(),
+                                hb_text.clone(),
+                                max_days_text.clone(),
+                            ));
                         }
                     });
                 });
@@ -237,6 +251,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 domains_text,
             } => {
                 ui.column().fill().gap(14).children(|ui| {
+                    if let Some(err) = &sheet_error {
+                        ui.alert(err).danger();
+                    }
                     ui.scroll().w_fill().h(Sizing::FILL).children(|ui| {
                         ui.column().w_fill().gap(12).py(4).children(|ui| {
                             ui.field(s.field_proxy_name).children(|ui| {
@@ -303,20 +320,14 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             close_sheet = true;
                         }
                         if ui.button(s.save).primary().icon(IconName::Check).clicked() {
-                            let mut saved = draft.clone();
-                            saved.local_port =
-                                local_port_text.trim().parse().unwrap_or(saved.local_port);
-                            saved.remote_port = if remote_port_text.trim().is_empty() {
-                                None
-                            } else {
-                                remote_port_text.trim().parse().ok()
-                            };
-                            saved.custom_domains = domains_text
-                                .split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect();
-                            save_proxy = Some((instance_id.clone(), *is_new, saved));
+                            save_proxy = Some((
+                                instance_id.clone(),
+                                *is_new,
+                                draft.clone(),
+                                local_port_text.clone(),
+                                remote_port_text.clone(),
+                                domains_text.clone(),
+                            ));
                         }
                     });
                 });
@@ -388,30 +399,100 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
     if ui.dialog_dismissed("main-sheet") {
         app.sheet = ActiveSheet::None;
+        app.sheet_error = None;
     }
 
-    if let Some((is_new, inst, should_reload)) = save_instance {
+    if let Some((is_new, mut inst, should_reload, port_str, admin_str, hb_str, days_str)) =
+        save_instance
+    {
+        if let Err(err) = validate_instance(
+            &inst,
+            &app.config.instances,
+            &port_str,
+            &admin_str,
+            &hb_str,
+            &days_str,
+        ) {
+            app.sheet_error = Some(err.message(lang));
+            return;
+        }
+        apply_instance_numbers(&mut inst, &port_str, &admin_str, &hb_str, &days_str);
         let id = inst.id.clone();
         let name = inst.name.clone();
+        let needs_restart = if is_new {
+            false
+        } else {
+            app.config
+                .instances
+                .iter()
+                .find(|i| i.id == id)
+                .is_some_and(|old| requires_restart(old, &inst))
+        };
         if is_new {
             app.config.instances.push(inst);
         } else if let Some(slot) = app.config.instances.iter_mut().find(|i| i.id == id) {
             *slot = inst;
         }
         app.save_config();
+        app.sheet_error = None;
         app.sheet_close_pending = true;
         app.sheet = ActiveSheet::None;
-        let msg = match lang {
-            ResolvedLanguage::ZhCn => format!("已保存实例「{name}」"),
-            ResolvedLanguage::EnUs => format!("Saved instance \"{name}\""),
-        };
-        app.notify(Tone::Success, msg);
-        if should_reload && app.manager.runtime(&id).state == ProcessState::Running {
-            app.reload_instance_by_id(&id);
+        let is_running = app.manager.runtime(&id).state == ProcessState::Running;
+        if should_reload && is_running {
+            if needs_restart {
+                app.restart_instance_by_id(&id);
+            } else {
+                app.reload_instance_by_id(&id);
+                let msg = match lang {
+                    ResolvedLanguage::ZhCn => format!("已保存实例「{name}」"),
+                    ResolvedLanguage::EnUs => format!("Saved instance \"{name}\""),
+                };
+                app.notify(Tone::Success, msg);
+            }
+        } else if needs_restart && is_running {
+            let msg = match lang {
+                ResolvedLanguage::ZhCn => {
+                    format!("已保存「{name}」，连接参数变更需重启实例生效")
+                }
+                ResolvedLanguage::EnUs => {
+                    format!("Saved \"{name}\". Restart instance to apply server changes.")
+                }
+            };
+            app.notify(Tone::Warning, msg);
+        } else {
+            let msg = match lang {
+                ResolvedLanguage::ZhCn => format!("已保存实例「{name}」"),
+                ResolvedLanguage::EnUs => format!("Saved instance \"{name}\""),
+            };
+            app.notify(Tone::Success, msg);
         }
     }
 
-    if let Some((inst_id, is_new, proxy)) = save_proxy {
+    if let Some((inst_id, is_new, mut proxy, local_str, remote_str, domains_str)) = save_proxy {
+        let siblings = app
+            .config
+            .instances
+            .iter()
+            .find(|i| i.id == inst_id)
+            .map(|i| i.proxies.as_slice())
+            .unwrap_or(&[]);
+        if let Err(err) = validate_proxy(&proxy, siblings, &local_str, &remote_str, &domains_str) {
+            app.sheet_error = Some(err.message(lang));
+            return;
+        }
+        proxy.name = proxy.name.trim().to_string();
+        proxy.local_ip = proxy.local_ip.trim().to_string();
+        proxy.local_port = local_str.trim().parse().unwrap_or(proxy.local_port);
+        proxy.remote_port = if remote_str.trim().is_empty() {
+            None
+        } else {
+            remote_str.trim().parse().ok()
+        };
+        proxy.custom_domains = domains_str
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         let pname = proxy.name.clone();
         if let Some(inst) = app.config.instances.iter_mut().find(|i| i.id == inst_id) {
             if is_new {
@@ -421,6 +502,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
             }
         }
         app.save_config();
+        app.sheet_error = None;
         app.sheet_close_pending = true;
         app.sheet = ActiveSheet::None;
         let msg = match lang {
@@ -440,6 +522,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     if close_sheet {
         app.sheet_close_pending = true;
         app.sheet = ActiveSheet::None;
+        app.sheet_error = None;
     }
 }
 

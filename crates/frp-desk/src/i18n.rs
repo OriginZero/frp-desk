@@ -119,7 +119,6 @@ pub fn process_state_label(state: ProcessState, lang: ResolvedLanguage) -> &'sta
 #[derive(Debug, Clone, Copy)]
 pub struct Strings {
     // Shell & nav
-    pub app_subtitle: &'static str,
     pub nav_label: &'static str,
     pub nav_dashboard: &'static str,
     pub nav_profiles: &'static str,
@@ -171,6 +170,8 @@ pub struct Strings {
     pub optional: &'static str,
     pub active: &'static str,
     pub running_badge: &'static str,
+    pub syncing_badge: &'static str,
+    pub error_badge: &'static str,
     pub ready_badge: &'static str,
     pub in_use_badge: &'static str,
     pub unreachable_badge: &'static str,
@@ -235,6 +236,7 @@ pub struct Strings {
     pub card_appearance: &'static str,
     pub card_appearance_desc: &'static str,
     pub language_label: &'static str,
+    pub language_desc: &'static str,
     pub theme_mode_label: &'static str,
     pub accent_label: &'static str,
 
@@ -364,7 +366,6 @@ pub fn tr(lang: ResolvedLanguage) -> &'static Strings {
 }
 
 const ZH: Strings = Strings {
-    app_subtitle: "FRPC 跨平台客户端",
     nav_label: "导航",
     nav_dashboard: "概览",
     nav_profiles: "配置",
@@ -414,6 +415,8 @@ const ZH: Strings = Strings {
     optional: "可选",
     active: "启用",
     running_badge: "运行",
+    syncing_badge: "同步中",
+    error_badge: "异常",
     ready_badge: "已就绪",
     in_use_badge: "使用中",
     unreachable_badge: "不可达",
@@ -473,6 +476,7 @@ const ZH: Strings = Strings {
     card_appearance: "外观与主题",
     card_appearance_desc: "自定义界面语言、主题模式与强调色",
     language_label: "语言",
+    language_desc: "默认跟随系统区域自动检测，也可手动切换。",
     theme_mode_label: "主题模式",
     accent_label: "强调色",
 
@@ -593,7 +597,6 @@ const ZH: Strings = Strings {
 };
 
 const EN: Strings = Strings {
-    app_subtitle: "Cross-platform FRPC Client",
     nav_label: "Navigation",
     nav_dashboard: "Dashboard",
     nav_profiles: "Profiles",
@@ -643,6 +646,8 @@ const EN: Strings = Strings {
     optional: "Optional",
     active: "enabled",
     running_badge: "Live",
+    syncing_badge: "Syncing",
+    error_badge: "Error",
     ready_badge: "Ready",
     in_use_badge: "Active",
     unreachable_badge: "Unreachable",
@@ -702,6 +707,7 @@ const EN: Strings = Strings {
     card_appearance: "Appearance & Language",
     card_appearance_desc: "Customize UI language, theme mode, and accent color",
     language_label: "Language",
+    language_desc: "Auto-detects your OS locale by default, or select manually.",
     theme_mode_label: "Theme",
     accent_label: "Accent Color",
 

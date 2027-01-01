@@ -10,8 +10,17 @@ pub enum IconBadge {
 /// Generate a crisp, supersampled 32x32 RGBA icon matching `assets/icon.svg`
 /// (Obsidian Slate · Over-the-Wall Zigzag Bridge: A -> Relay -> B).
 pub fn app_icon(badge: IconBadge) -> Bitmap {
-    let size = 32usize;
-    let ss = 4usize;
+    render_icon(32, badge)
+}
+
+/// Generate a high-resolution logo bitmap for in-UI branding (sidebar, About card).
+pub fn logo_bitmap(size: u32) -> Bitmap {
+    render_icon(size, IconBadge::Idle)
+}
+
+fn render_icon(size: u32, badge: IconBadge) -> Bitmap {
+    let size = size as usize;
+    let ss = if size <= 48 { 4usize } else { 2usize };
     let scale = 256.0 / size as f32;
     let inv_n = 1.0 / (ss * ss) as f32;
     let mut rgba = vec![0u8; size * size * 4];

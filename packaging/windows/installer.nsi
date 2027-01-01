@@ -34,6 +34,10 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
+  ; Ensure any running instance exits before overwriting files (handles upgrades from older versions).
+  nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+  Sleep 500
+
   SetOutPath "$INSTDIR"
   File "..\..\target\x86_64-pc-windows-msvc\release\${APP_EXE}"
   File "..\..\README.md"
@@ -57,6 +61,9 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+  Sleep 500
+
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"

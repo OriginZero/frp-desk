@@ -170,8 +170,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             let public_addr = proxy.public_endpoint(&server_addr);
                             let local_addr = proxy.local_endpoint();
                             let probe = app.probes.get(&proxy.id).cloned();
-                            let inst_running =
-                                app.manager.runtime(&inst_id).state == ProcessState::Running;
+                            let rt = app.manager.runtime(&inst_id);
+                            let inst_running = rt.state == ProcessState::Running;
+                            let proxy_rt = rt.proxy_status(&proxy.name).cloned();
                             let mut enabled = proxy.enabled;
 
                             ui.column()
@@ -225,11 +226,46 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             ui.row().gap(6).items_center().children(|ui| {
                                                 ui.text(&inst_name).text_size(12).muted();
                                                 if inst_running && enabled {
-                                                    ui.badge(s.running_badge).success();
+                                                    match &proxy_rt {
+                                                        Some(ps)
+                                                            if !ps.err.is_empty()
+                                                                || ps
+                                                                    .status
+                                                                    .to_ascii_lowercase()
+                                                                    .contains("err")
+                                                                || ps
+                                                                    .status
+                                                                    .to_ascii_lowercase()
+                                                                    .contains("fail") =>
+                                                        {
+                                                            ui.badge(s.error_badge).danger();
+                                                        }
+                                                        Some(ps)
+                                                            if ps.status.eq_ignore_ascii_case(
+                                                                "running",
+                                                            ) =>
+                                                        {
+                                                            ui.badge(s.ok).success();
+                                                        }
+                                                        Some(_) => {
+                                                            ui.badge(s.syncing_badge).warning();
+                                                        }
+                                                        None => {
+                                                            ui.badge(s.running_badge).success();
+                                                        }
+                                                    }
                                                 }
                                             });
                                         });
                                     });
+
+                                    if inst_running
+                                        && enabled
+                                        && let Some(ps) = &proxy_rt
+                                        && !ps.err.is_empty()
+                                    {
+                                        ui.alert(&ps.err).danger();
+                                    }
 
                                     if !proxy.remark.is_empty() {
                                         ui.text(&proxy.remark).text_size(11).muted().truncate();
