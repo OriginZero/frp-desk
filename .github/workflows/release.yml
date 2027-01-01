@@ -84,7 +84,19 @@ jobs:
           else
             VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           fi
-          MSI_VER=$(echo "${VER}" | sed -E 's/-.*$//')
+
+          # 版本规则约束：
+          # - 正式版：vMAJOR.MINOR.PATCH（如 v0.1.0）
+          # - 预发布版：vMAJOR.MINOR.PATCH.YYYYMMDD（如 v0.0.1.20270101）或 vMAJOR.MINOR.PATCH-<label>
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if ! [[ "${VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]{8}|-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid tag version '${GITHUB_REF}'. Expected vX.Y.Z, vX.Y.Z.YYYYMMDD, or vX.Y.Z-<pre>."
+              exit 1
+            fi
+          fi
+
+          # WiX MSI 仅支持 <= 65535 的数字段，因此剥离 -pre 后缀及第 4 段日期 (.YYYYMMDD)
+          MSI_VER=$(echo "${VER}" | sed -E 's/-.*$//' | awk -F. '{print $1"."$2"."$3}')
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "msi_version=${MSI_VER}" >> "$GITHUB_OUTPUT"
 
@@ -273,6 +285,17 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          if [[ "${VER}" =~ -[0-9A-Za-z.-]+$ || "${VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]{8}$ || "${TAG}" == v0.0.* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Generate SHA256SUMS.txt
         run: |
           cd release-assets
@@ -282,6 +305,6 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          prerelease: ${{ contains(github.ref_name, '-') || startsWith(github.ref_name, 'v0.0.') }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: release-assets/*

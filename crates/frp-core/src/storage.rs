@@ -1,10 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
+use directories::BaseDirs;
 
 use crate::model::{AppConfig, InstanceConfig};
 use crate::toml_gen::generate_frpc_toml;
+
+/// Unified cross-platform directory name placed directly under the user's home directory (`~/.frpdesk`).
+pub const CONFIG_DIR_NAME: &str = ".frpdesk";
 
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
@@ -12,11 +15,12 @@ pub struct ConfigStore {
 }
 
 impl ConfigStore {
+    /// Store configuration, runtime TOMLs, logs, and managed `frpc` binaries under `~/.frpdesk`
+    /// across Windows (`%USERPROFILE%\.frpdesk`), macOS (`~/.frpdesk`), and Linux (`~/.frpdesk`).
     pub fn system() -> Self {
-        let root = ProjectDirs::from("io", "frpdesk", "FRPDesk")
-            .map(|d| d.config_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from(".frpdesk"));
-        Self { root }
+        Self {
+            root: default_config_root(),
+        }
     }
 
     pub fn from_root(root: PathBuf) -> Self {
@@ -86,5 +90,38 @@ impl ConfigStore {
         let _ = fs::create_dir_all(self.runtime_dir());
         let _ = fs::create_dir_all(self.logs_dir());
         let _ = fs::create_dir_all(self.bins_dir());
+    }
+}
+
+fn default_config_root() -> PathBuf {
+    if let Some(base) = BaseDirs::new() {
+        return base.home_dir().join(CONFIG_DIR_NAME);
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        && !home.is_empty()
+    {
+        return PathBuf::from(home).join(CONFIG_DIR_NAME);
+    }
+    PathBuf::from(CONFIG_DIR_NAME)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_store_uses_home_dot_frpdesk() {
+        let store = ConfigStore::system();
+        assert_eq!(
+            store.root().file_name().and_then(|s| s.to_str()),
+            Some(CONFIG_DIR_NAME)
+        );
+        if let Some(base) = BaseDirs::new() {
+            assert_eq!(store.root(), base.home_dir().join(CONFIG_DIR_NAME));
+        }
+        assert_eq!(store.config_file(), store.root().join("config.json"));
+        assert_eq!(store.runtime_dir(), store.root().join("runtime"));
+        assert_eq!(store.logs_dir(), store.root().join("logs"));
+        assert_eq!(store.bins_dir(), store.root().join("bin"));
     }
 }

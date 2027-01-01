@@ -62,6 +62,75 @@ impl AccentPreset {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadRoute {
+    #[default]
+    Auto,
+    Github,
+    Proxy,
+}
+
+impl DownloadRoute {
+    pub const ALL: [DownloadRoute; 3] = [Self::Auto, Self::Github, Self::Proxy];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "自动（GitHub、加速代理）",
+            Self::Github => "GitHub 直连",
+            Self::Proxy => "加速代理（国内推荐）",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GhProxyPreset {
+    #[default]
+    GhProxyCom,
+    GhProxyOrg,
+    GhProxyNet,
+    GhFastTop,
+    Custom,
+}
+
+impl GhProxyPreset {
+    pub const BUILTIN: [GhProxyPreset; 4] = [
+        Self::GhProxyCom,
+        Self::GhProxyOrg,
+        Self::GhProxyNet,
+        Self::GhFastTop,
+    ];
+
+    pub const ALL: [GhProxyPreset; 5] = [
+        Self::GhProxyCom,
+        Self::GhProxyOrg,
+        Self::GhProxyNet,
+        Self::GhFastTop,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GhProxyCom => "gh-proxy.com",
+            Self::GhProxyOrg => "gh-proxy.org",
+            Self::GhProxyNet => "ghproxy.net",
+            Self::GhFastTop => "ghfast.top",
+            Self::Custom => "自定义",
+        }
+    }
+
+    pub fn prefix(self) -> Option<&'static str> {
+        match self {
+            Self::GhProxyCom => Some("https://gh-proxy.com/"),
+            Self::GhProxyOrg => Some("https://gh-proxy.org/"),
+            Self::GhProxyNet => Some("https://ghproxy.net/"),
+            Self::GhFastTop => Some("https://ghfast.top/"),
+            Self::Custom => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
     None,
@@ -383,6 +452,12 @@ pub struct AppConfig {
     pub frpc_binary_path: String,
     #[serde(default)]
     pub managed_frpc_version: String,
+    #[serde(default)]
+    pub download_route: DownloadRoute,
+    #[serde(default)]
+    pub download_proxy: GhProxyPreset,
+    #[serde(default)]
+    pub custom_proxy_url: String,
     pub instances: Vec<InstanceConfig>,
 }
 
@@ -396,6 +471,9 @@ impl Default for AppConfig {
             launch_at_login: false,
             frpc_binary_path: String::new(),
             managed_frpc_version: String::new(),
+            download_route: DownloadRoute::Auto,
+            download_proxy: GhProxyPreset::GhProxyCom,
+            custom_proxy_url: String::new(),
             instances: vec![sample_demo_instance()],
         }
     }

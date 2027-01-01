@@ -10,9 +10,9 @@ pub use manager::{
     ProxyRuntimeStatus,
 };
 pub use model::{
-    AccentPreset, AppConfig, AuthMethod, InstanceConfig, LogConfig, ProxyConfig, ProxyType,
-    ThemeMode, TransportConfig, TransportProtocol, WebServerConfig,
+    AccentPreset, AppConfig, AuthMethod, DownloadRoute, GhProxyPreset, InstanceConfig, LogConfig,
+    ProxyConfig, ProxyType, ThemeMode, TransportConfig, TransportProtocol, WebServerConfig,
 };
-pub use release::{FrpRelease, InstalledFrpc};
+pub use release::{DownloadOptions, FrpRelease, InstallOutcome, InstalledFrpc};
 pub use storage::ConfigStore;
 pub use toml_gen::{generate_frpc_toml, import_frpc_toml};

@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use cpui::{App, AppControl, Options, Tone, Ui, Waker, Window};
 use cpui_desktop::{SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use frp_core::{
-    AppConfig, ConfigStore, FrpEvent, FrpManager, FrpRelease, InstalledFrpc, InstanceConfig,
-    LogLevel, ProbeResult, ProcessState, ProxyConfig, ProxyType, autostart, import_frpc_toml,
-    release,
+    AppConfig, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease, InstallOutcome,
+    InstalledFrpc, InstanceConfig, LogLevel, ProbeResult, ProcessState, ProxyConfig, ProxyType,
+    autostart, import_frpc_toml, release,
 };
 
 use crate::APP_ID;
@@ -132,7 +132,7 @@ enum ReleaseBgMsg {
     },
     Finished {
         version: String,
-        result: Result<std::path::PathBuf, String>,
+        result: Result<InstallOutcome, String>,
     },
 }
 
@@ -253,16 +253,25 @@ impl FrpDeskApp {
         }
     }
 
+    pub fn download_options(&self) -> DownloadOptions {
+        DownloadOptions {
+            route: self.config.download_route,
+            proxy: self.config.download_proxy,
+            custom_proxy_url: self.config.custom_proxy_url.clone(),
+        }
+    }
+
     pub fn fetch_releases(&mut self, waker: Waker) {
         if self.fetching_releases {
             return;
         }
         self.fetching_releases = true;
         self.release_error = None;
+        let opts = self.download_options();
         let (tx, rx) = mpsc::channel();
         self.release_rx = Some(rx);
         thread::spawn(move || {
-            let res = release::fetch_releases();
+            let res = release::fetch_releases_with(&opts);
             let _ = tx.send(ReleaseBgMsg::Fetched(res));
             waker.wake();
         });
@@ -276,20 +285,26 @@ impl FrpDeskApp {
         self.release_error = None;
         self.download_status = Some((version.clone(), 0, rel.asset_size));
         let store = self.store.clone();
+        let opts = self.download_options();
         let (tx, rx) = mpsc::channel();
         self.release_rx = Some(rx);
         thread::spawn(move || {
             let tx_p = tx.clone();
             let ver_p = version.clone();
             let wake_p = waker.clone();
-            let result = release::download_and_install(&store, &rel, move |downloaded, total| {
-                let _ = tx_p.send(ReleaseBgMsg::Progress {
-                    version: ver_p.clone(),
-                    downloaded,
-                    total,
-                });
-                wake_p.wake();
-            });
+            let result = release::download_and_install_with(
+                &store,
+                &rel,
+                &opts,
+                move |downloaded, total| {
+                    let _ = tx_p.send(ReleaseBgMsg::Progress {
+                        version: ver_p.clone(),
+                        downloaded,
+                        total,
+                    });
+                    wake_p.wake();
+                },
+            );
             let _ = tx.send(ReleaseBgMsg::Finished { version, result });
             waker.wake();
         });
@@ -589,12 +604,22 @@ impl FrpDeskApp {
                     self.download_status = None;
                     self.release_rx = None;
                     match result {
-                        Ok(_path) => {
-                            self.activate_managed_version(&version);
-                            self.manager.push_global(
-                                LogLevel::Info,
-                                format!("已下载并启用 frpc v{version}"),
+                        Ok(outcome) => {
+                            self.config.frpc_binary_path.clear();
+                            self.config.managed_frpc_version = version.clone();
+                            self.save_config();
+                            self.refresh_binary_status();
+                            let verify_note = if outcome.sha256_verified {
+                                "（SHA-256 已校验）"
+                            } else {
+                                "（无官方校验文件）"
+                            };
+                            let msg = format!(
+                                "已通过 {} 下载并启用 frpc v{version}{verify_note}",
+                                outcome.source_label
                             );
+                            self.manager.push_global(LogLevel::Info, msg.clone());
+                            self.notify(Tone::Success, msg);
                         }
                         Err(err) => {
                             self.release_error = Some(err.clone());

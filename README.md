@@ -36,9 +36,16 @@ frp-desk/
 - **配置（Profiles）**：多 `frps` 实例管理、导入 `.toml`、复制配置内容、启停/重载、删除确认弹窗、右侧分页抽屉编辑（基础 / 服务器 / 传输 / 管理接口 / TOML 预览）。
 - **隧道（Proxies）**：支持 `TCP` / `UDP` / `HTTP` / `HTTPS` / `STCP` / `XTCP` / `SUDP`、搜索与类型/实例筛选、启用开关（运行中自动热重载）、一键复制公网地址、本地 TCP 端口连通性探测。
 - **日志（Logs）**：虚拟化自动滚底列表（最多保留 2,000 行/实例）、全局/单实例切换、级别筛选（INFO/WARN/ERROR）、关键词过滤、清空与导出日志。
-- **设置（Settings）**：跟随系统/浅色/深色主题、5 套强调色（靛青/天空蓝/翠绿/紫罗兰/珊瑚橙）、`frpc` GitHub Release 自动下载与多版本切换/删除、手动路径浏览与检测、关闭到托盘、真实跨平台开机自启、配置目录展示与复制。
+- **设置（Settings）**：跟随系统/浅色/深色主题、5 套强调色（靛青/天空蓝/翠绿/紫罗兰/珊瑚橙）、`frpc` **下载线路与国内 CDN 加速代理**（自动 / GitHub 直连 / 加速代理，`gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top` 与自定义前缀，自动回退并校验 `frp_sha256_checksums.txt`）、GitHub Release 自动下载与多版本切换/删除、手动路径浏览与检测、关闭到托盘、真实跨平台开机自启、配置目录展示与复制。
 - **桌面集成**：单实例锁（`cpui_desktop::SingleInstance`）、系统托盘（`cpui_desktop::Tray`）、跨平台开机自启（Windows `HKCU\...\Run` / macOS `LaunchAgent` / Linux XDG `.desktop`）、Windows 发布版隐藏控制台（`windows_subsystem = "windows"`）、退出时自动终止并回收全部 `frpc` 子进程。
-- **CI/CD 打包**：内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)（参考 `frpc-desktop` 三段式 `check` / `build` / `release`、CPUI 桌面分发规范及 `frp` 命名格式），推送 `v*` 标签自动构建 Windows / macOS（arm64 & amd64 + `.dmg`）/ Linux 发行包并附带 `SHA256SUMS.txt`。
+- **CI/CD 打包**：内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)（参考 `frpc-desktop` 三段式 `check` / `build` / `release`、CPUI 桌面分发规范及 `frp` 命名格式），推送符合规则的 `v*` 标签自动构建 Windows / macOS（arm64 & amd64 + `.dmg`）/ Linux 发行包并附带 `SHA256SUMS.txt`。
+
+## 版本规则
+
+详见 [AGENTS.md](AGENTS.md)：
+- **正式版**：`vMAJOR.MINOR.PATCH`（如 `v0.1.0`）
+- **预发布版**：`vMAJOR.MINOR.PATCH.YYYYMMDD`（如 `v0.0.1.20270101`）或 `vMAJOR.MINOR.PATCH-<label>`，CI 自动校验格式并标记为 GitHub **Pre-release**。
+- WiX MSI 内部 `Version` 会自动剥离第 4 段 `.YYYYMMDD`（因为 MSI 数字段上限为 `65535`），产物文件名仍保留完整版本。
 
 ## 构建与运行
 
@@ -65,7 +72,9 @@ cargo test -p frp-core
 cargo run --release -p frp-desk
 ```
 
-> 说明：客户端运行时会从「设置」中指定的路径、系统 `PATH` 或可执行文件同级目录查找 `frpc`（Windows 下优先 `frpc.exe`）。
+> 说明：
+> - **统一配置目录**：Windows（`%USERPROFILE%\.frpdesk`）、macOS（`~/.frpdesk`）、Linux（`~/.frpdesk`）统一存放在用户目录下，内部结构为 `config.json`、`runtime/`、`logs/`、`bin/`。（系统开机自启入口仍遵循各平台规范位置。）
+> - 客户端运行时会从「设置」中指定的路径、托管内核目录 `~/.frpdesk/bin/`、系统 `PATH` 或可执行文件同级目录查找 `frpc`（Windows 下优先 `frpc.exe`）。
 
 ## 后续可扩展方向
 

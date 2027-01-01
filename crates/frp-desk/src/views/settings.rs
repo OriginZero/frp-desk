@@ -1,5 +1,5 @@
 use cpui::{IconName, Tone, Ui};
-use frp_core::{AccentPreset, ThemeMode};
+use frp_core::{AccentPreset, DownloadRoute, GhProxyPreset, ThemeMode};
 
 use crate::app::FrpDeskApp;
 use crate::theme::rgb_to_color;
@@ -75,6 +75,95 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     "frpc 内核与版本管理",
                     "支持从 fatedier/frp GitHub Release 自动下载、切换与管理多版本内核",
                     |ui| {
+                        // Download route & CDN acceleration proxy (screenshot-style rows)
+                        ui.row()
+                            .w_fill()
+                            .p(12)
+                            .gap(12)
+                            .rounded_md()
+                            .bg_muted()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.row().gap(12).items_center().children(|ui| {
+                                    ui.icon(IconName::Globe).size(18).text_color(t.muted_foreground);
+                                    ui.column().gap(2).children(|ui| {
+                                        ui.text("下载线路").font_medium();
+                                        ui.text(
+                                            "加速代理由第三方提供，可获知本机 IP 及所下载文件；安装包须通过 SHA-256 校验。",
+                                        )
+                                        .text_size(12)
+                                        .muted();
+                                    });
+                                });
+                                let route_opts: Vec<(DownloadRoute, &'static str)> =
+                                    DownloadRoute::ALL
+                                        .into_iter()
+                                        .map(|r| (r, r.label()))
+                                        .collect();
+                                let prev_route = app.config.download_route;
+                                ui.select(&mut app.config.download_route, &route_opts).w(230);
+                                if app.config.download_route != prev_route {
+                                    app.save_config();
+                                }
+                            });
+
+                        if app.config.download_route != DownloadRoute::Github {
+                            ui.row()
+                                .w_fill()
+                                .p(12)
+                                .gap(12)
+                                .rounded_md()
+                                .bg_muted()
+                                .items_center()
+                                .justify_between()
+                                .children(|ui| {
+                                    ui.row().gap(12).items_center().children(|ui| {
+                                        ui.icon(IconName::ArrowLeftRight)
+                                            .size(18)
+                                            .text_color(t.muted_foreground);
+                                        ui.column().gap(2).children(|ui| {
+                                            ui.text("加速代理").font_medium();
+                                            let desc = match app.config.download_route {
+                                                DownloadRoute::Proxy => {
+                                                    "优先使用此代理，失败时依次尝试其他内置代理。"
+                                                }
+                                                _ => {
+                                                    "GitHub 连接失败时，依次尝试此代理和其他内置代理。"
+                                                }
+                                            };
+                                            ui.text(desc).text_size(12).muted();
+                                        });
+                                    });
+                                    let proxy_opts: Vec<(GhProxyPreset, &'static str)> =
+                                        GhProxyPreset::ALL
+                                            .into_iter()
+                                            .map(|p| (p, p.label()))
+                                            .collect();
+                                    let prev_proxy = app.config.download_proxy;
+                                    ui.select(&mut app.config.download_proxy, &proxy_opts).w(170);
+                                    if app.config.download_proxy != prev_proxy {
+                                        app.save_config();
+                                    }
+                                });
+
+                            if app.config.download_proxy == GhProxyPreset::Custom {
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    ui.text("自定义前缀").text_size(12).muted().w(84);
+                                    if ui
+                                        .text_input(&mut app.config.custom_proxy_url)
+                                        .placeholder("例如 https://your-proxy.example.com/")
+                                        .w_fill()
+                                        .changed()
+                                    {
+                                        app.save_config();
+                                    }
+                                });
+                            }
+                        }
+
+                        ui.separator();
+
                         ui.row()
                             .w_fill()
                             .items_center()
