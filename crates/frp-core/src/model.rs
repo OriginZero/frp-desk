@@ -540,7 +540,7 @@ impl AppConfig {
 
 fn sample_demo_instance() -> InstanceConfig {
     let mut inst = InstanceConfig::new("家庭 NAS 节点", "frp.example.com", 7000, 7400);
-    inst.remark = "示例配置：请填写你的 frps 地址与 Token".to_string();
+    inst.remark = "示例配置：请填写你的 FRPS 地址与 Token".to_string();
     inst.auth_token = "change_me_token".to_string();
 
     let mut ssh = ProxyConfig::new("ssh-home", ProxyType::Tcp, 22);

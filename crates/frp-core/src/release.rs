@@ -283,7 +283,7 @@ pub fn fetch_releases() -> Result<Vec<FrpRelease>, String> {
 /// trying routes and acceleration proxies according to `opts`.
 pub fn fetch_releases_with(opts: &DownloadOptions) -> Result<Vec<FrpRelease>, String> {
     let (os, arch, ext) =
-        current_platform_target().ok_or_else(|| "当前平台暂不支持自动下载 frpc".to_string())?;
+        current_platform_target().ok_or_else(|| "当前平台暂不支持自动下载 FRPC".to_string())?;
     let agent = build_agent(5, 12, 15);
     let candidates = build_candidate_urls(FRP_RELEASES_API, opts);
     let mut errors = Vec::new();
@@ -355,7 +355,7 @@ pub fn fetch_releases_with(opts: &DownloadOptions) -> Result<Vec<FrpRelease>, St
     }
 
     Err(format!(
-        "获取 frp 版本列表失败（已尝试 {} 条线路）：{}",
+        "获取 FRP 版本列表失败（已尝试 {} 条线路）：{}",
         errors.len(),
         errors.join("；")
     ))
@@ -625,12 +625,12 @@ fn extract_frpc_from_tar_gz(archive_path: &Path, dest_bin: &Path) -> Result<(), 
         let mut entry = entry.map_err(|e| format!("解析 tar 条目失败: {e}"))?;
         let path = entry.path().map_err(|e| format!("读取条目路径失败: {e}"))?;
         if is_frpc_binary_entry(&path) {
-            let mut out = File::create(dest_bin).map_err(|e| format!("创建 frpc 文件失败: {e}"))?;
-            io::copy(&mut entry, &mut out).map_err(|e| format!("解压 frpc 失败: {e}"))?;
+            let mut out = File::create(dest_bin).map_err(|e| format!("创建 FRPC 文件失败: {e}"))?;
+            io::copy(&mut entry, &mut out).map_err(|e| format!("解压 FRPC 失败: {e}"))?;
             return Ok(());
         }
     }
-    Err("压缩包内未找到 frpc 可执行文件".to_string())
+    Err("压缩包内未找到 FRPC 可执行文件".to_string())
 }
 
 fn extract_frpc_from_zip(archive_path: &Path, dest_bin: &Path) -> Result<(), String> {

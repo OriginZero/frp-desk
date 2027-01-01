@@ -336,7 +336,7 @@ impl FrpManager {
         let Some(binary) =
             Self::resolve_binary_with_store(configured_bin, managed_version, &self.store)
         else {
-            let msg = "未找到 frpc 可执行文件，请在「设置」中自动下载或指定路径".to_string();
+            let msg = "未找到 FRPC 可执行文件，请在「设置」中自动下载或指定路径".to_string();
             let rt = self.runtimes.entry(inst.id.clone()).or_default();
             rt.state = ProcessState::Error;
             rt.last_error = Some(msg.clone());
@@ -349,7 +349,7 @@ impl FrpManager {
         let mut cmd = build_frpc_command(&binary, &toml_path);
 
         let mut child = cmd.spawn().map_err(|e| {
-            let msg = format!("启动 frpc 失败: {e}");
+            let msg = format!("启动 FRPC 失败: {e}");
             let rt = self.runtimes.entry(inst.id.clone()).or_default();
             rt.state = ProcessState::Error;
             rt.last_error = Some(msg.clone());
@@ -533,8 +533,20 @@ impl FrpManager {
         });
     }
 
-    /// Probe a local TCP service endpoint (similar to FlClash latency ping).
+    /// Probe a local TCP service endpoint for connectivity and latency.
     pub fn probe_local(&self, proxy_id: String, host: String, port: u16) {
+        self.probe_local_with_notify(proxy_id, host, port, || {});
+    }
+
+    /// Probe a local TCP service endpoint and invoke `on_done` after sending the result event
+    /// so UI hosts can wake immediately.
+    pub fn probe_local_with_notify(
+        &self,
+        proxy_id: String,
+        host: String,
+        port: u16,
+        on_done: impl FnOnce() + Send + 'static,
+    ) {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let start = Instant::now();
@@ -565,6 +577,7 @@ impl FrpManager {
                 }),
             };
             let _ = tx.send(event);
+            on_done();
         });
     }
 
