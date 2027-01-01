@@ -4,6 +4,7 @@ pub mod model;
 pub mod release;
 pub mod storage;
 pub mod toml_gen;
+pub mod traffic;
 pub mod updater;
 pub mod validate;
 
@@ -13,12 +14,16 @@ pub use manager::{
 };
 pub use model::{
     AccentPreset, AppConfig, AuthMethod, DownloadRoute, GhProxyPreset, InstanceConfig, Language,
-    LogConfig, ProxyConfig, ProxyType, ResolvedLanguage, ThemeMode, TransportConfig,
-    TransportProtocol, UpdateChannel, WebServerConfig, detect_language_from_tags,
+    LogConfig, PendingUpdateCleanup, ProxyConfig, ProxyType, ResolvedLanguage, ThemeMode,
+    TransportConfig, TransportProtocol, UpdateChannel, WebServerConfig, detect_language_from_tags,
 };
 pub use release::{DownloadOptions, FrpRelease, InstallOutcome, InstalledFrpc};
 pub use storage::ConfigStore;
 pub use toml_gen::{generate_frpc_toml, import_frpc_toml};
+pub use traffic::{
+    TrafficCounters, TrafficRate, TrafficTracker, format_rate, parse_linux_proc_io,
+    read_process_io, traffic_supported,
+};
 pub use updater::{AppUpdateRelease, UpdateCheckResult, UpdateDownloadOutcome};
 pub use validate::{
     MAX_RECONNECT_ATTEMPTS, ValidationError, reconnect_delay_secs, requires_restart,

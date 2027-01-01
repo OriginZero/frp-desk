@@ -523,6 +523,14 @@ impl InstanceConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingUpdateCleanup {
+    pub file_name: String,
+    pub prev_version: String,
+    pub prev_exe_mtime_secs: u64,
+    pub prev_exe_size: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub version: u32,
@@ -551,6 +559,8 @@ pub struct AppConfig {
     pub last_update_check_ts: u64,
     #[serde(default)]
     pub last_update_check_source: String,
+    #[serde(default)]
+    pub pending_update_cleanup: Option<PendingUpdateCleanup>,
     pub instances: Vec<InstanceConfig>,
 }
 
@@ -577,6 +587,7 @@ impl Default for AppConfig {
             notify_updates: true,
             last_update_check_ts: 0,
             last_update_check_source: String::new(),
+            pending_update_cleanup: None,
             instances: vec![sample_demo_instance()],
         }
     }

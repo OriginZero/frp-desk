@@ -15,19 +15,49 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let total_proxies = app.config.total_proxies();
     let errors = app.manager.error_count();
 
-    let avg_latency = {
+    let (latency_val, latency_hint, latency_tone) = {
         let mut sum = 0u64;
-        let mut cnt = 0u64;
+        let mut ok_cnt = 0u64;
+        let mut total_probed = 0u64;
         for p in app.probes.values() {
+            total_probed += 1;
             if let Some(ms) = p.latency_ms {
                 sum += ms;
-                cnt += 1;
+                ok_cnt += 1;
             }
         }
-        if cnt > 0 {
-            format!("{} ms", sum / cnt)
+        if total_probed == 0 {
+            let val = match lang {
+                ResolvedLanguage::ZhCn => "未探测".to_string(),
+                ResolvedLanguage::EnUs => "Not probed".to_string(),
+            };
+            let hint = match lang {
+                ResolvedLanguage::ZhCn => "启动实例或在隧道页探测".to_string(),
+                ResolvedLanguage::EnUs => "Start or probe in Proxies".to_string(),
+            };
+            (val, hint, Tone::Neutral)
+        } else if ok_cnt == 0 {
+            let val = match lang {
+                ResolvedLanguage::ZhCn => "不可达".to_string(),
+                ResolvedLanguage::EnUs => "Unreachable".to_string(),
+            };
+            let hint = match lang {
+                ResolvedLanguage::ZhCn => format!("0/{total_probed} 可达"),
+                ResolvedLanguage::EnUs => format!("0/{total_probed} reachable"),
+            };
+            (val, hint, Tone::Danger)
         } else {
-            "—".to_string()
+            let val = format!("{} ms", sum / ok_cnt);
+            let hint = match lang {
+                ResolvedLanguage::ZhCn => format!("{ok_cnt}/{total_probed} 可达"),
+                ResolvedLanguage::EnUs => format!("{ok_cnt}/{total_probed} reachable"),
+            };
+            let tone = if ok_cnt == total_probed {
+                Tone::Success
+            } else {
+                Tone::Warning
+            };
+            (val, hint, tone)
         }
     };
 
@@ -162,13 +192,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         Tone::Neutral
                     },
                 );
-                stat_card(
-                    ui,
-                    s.kpi_latency,
-                    avg_latency,
-                    s.kpi_latency_hint,
-                    Tone::Neutral,
-                );
+                stat_card(ui, s.kpi_latency, latency_val, &latency_hint, latency_tone);
             });
 
             // Instance overview section
@@ -342,6 +366,14 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 }
 
 fn stat_card(ui: &mut Ui<'_>, label: &str, value: String, hint: &str, tone: Tone) {
+    let t = ui.theme();
+    let value_color = match tone {
+        Tone::Success => t.success,
+        Tone::Danger => t.danger,
+        Tone::Warning => t.warning,
+        Tone::Accent => t.accent,
+        Tone::Neutral => t.foreground,
+    };
     ui.column()
         .p(16)
         .gap(6)
@@ -350,6 +382,12 @@ fn stat_card(ui: &mut Ui<'_>, label: &str, value: String, hint: &str, tone: Tone
         .bordered()
         .shadow_sm()
         .children(|ui| {
-            ui.statistic(label, value).change(hint, tone);
+            ui.text(label).text_size(12).muted().truncate();
+            ui.text(value)
+                .text_size(22)
+                .font_semibold()
+                .text_color(value_color)
+                .truncate();
+            ui.text(hint).text_size(11).muted().truncate();
         });
 }

@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
-use crate::model::UpdateChannel;
+use crate::model::{PendingUpdateCleanup, UpdateChannel};
 use crate::release::{
     DownloadOptions, Sha256, build_agent, build_candidate_urls, is_eof_close_error,
     normalize_version, parse_sha256_checksum,
@@ -507,6 +507,133 @@ fn fetch_expected_sha256(release: &AppUpdateRelease, opts: &DownloadOptions) -> 
     None
 }
 
+/// Return `(mtime_secs, size_bytes)` of the currently running executable.
+pub fn current_exe_fingerprint() -> (u64, u64) {
+    let Ok(exe) = std::env::current_exe() else {
+        return (0, 0);
+    };
+    let Ok(meta) = fs::metadata(exe) else {
+        return (0, 0);
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    (mtime, meta.len())
+}
+
+/// Build a cleanup marker for a downloaded installer stored under `updates/`.
+pub fn record_pending_cleanup(path: &Path, current_version: &str) -> Option<PendingUpdateCleanup> {
+    let file_name = path.file_name()?.to_str()?.to_string();
+    let (prev_exe_mtime_secs, prev_exe_size) = current_exe_fingerprint();
+    Some(PendingUpdateCleanup {
+        file_name,
+        prev_version: current_version.to_string(),
+        prev_exe_mtime_secs,
+        prev_exe_size,
+    })
+}
+
+fn is_safe_single_filename(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains("..")
+}
+
+fn extract_installer_version(file_name: &str) -> Option<ParsedVersion> {
+    let rest = file_name.strip_prefix("frp-desk_")?;
+    let ver_str = rest.split('_').next()?;
+    ParsedVersion::parse(ver_str)
+}
+
+/// Remove completed update installers, stale `.download-*` files, and older cached installers
+/// inside `store.updates_dir()`. Returns `(should_clear_pending, removed_filenames)`.
+pub fn cleanup_updates_on_startup(
+    store: &ConfigStore,
+    pending: Option<&PendingUpdateCleanup>,
+    current_version: &str,
+) -> (bool, Vec<String>) {
+    let exe_fp = current_exe_fingerprint();
+    cleanup_updates_with_fp(store, pending, current_version, exe_fp)
+}
+
+fn cleanup_updates_with_fp(
+    store: &ConfigStore,
+    pending: Option<&PendingUpdateCleanup>,
+    current_version: &str,
+    exe_fp: (u64, u64),
+) -> (bool, Vec<String>) {
+    let mut removed = Vec::new();
+    let mut clear_pending = false;
+    let updates_dir = store.updates_dir();
+
+    if let Some(p) = pending {
+        let exe_changed =
+            exe_fp.0 != 0 && (exe_fp.0 != p.prev_exe_mtime_secs || exe_fp.1 != p.prev_exe_size);
+        let ver_changed = !p.prev_version.is_empty() && p.prev_version != current_version;
+        let target = if is_safe_single_filename(&p.file_name) {
+            Some(updates_dir.join(&p.file_name))
+        } else {
+            None
+        };
+        if !is_safe_single_filename(&p.file_name) {
+            clear_pending = true;
+        } else if exe_changed || ver_changed {
+            if let Some(path) = target
+                && path.is_file()
+                && fs::remove_file(&path).is_ok()
+            {
+                removed.push(p.file_name.clone());
+            }
+            clear_pending = true;
+        } else if target.is_some_and(|path| !path.exists()) {
+            clear_pending = true;
+        }
+    }
+
+    let current_parsed = ParsedVersion::parse(current_version);
+    if let Ok(entries) = fs::read_dir(&updates_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with(".download-") {
+                if fs::remove_file(&path).is_ok() {
+                    removed.push(name.to_string());
+                }
+                continue;
+            }
+            if let (Some(cur), Some(inst_ver)) = (&current_parsed, extract_installer_version(name))
+            {
+                // Clean any installer strictly older than the running base version.
+                let cur_base = ParsedVersion {
+                    major: cur.major,
+                    minor: cur.minor,
+                    patch: cur.patch,
+                    date: None,
+                    pre: None,
+                };
+                let inst_base = ParsedVersion {
+                    major: inst_ver.major,
+                    minor: inst_ver.minor,
+                    patch: inst_ver.patch,
+                    date: None,
+                    pre: None,
+                };
+                if inst_base < cur_base && fs::remove_file(&path).is_ok() {
+                    removed.push(name.to_string());
+                }
+            }
+        }
+    }
+
+    (clear_pending, removed)
+}
+
 /// Open a downloaded installer, directory, or URL with the system default handler.
 pub fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -652,5 +779,80 @@ mod tests {
         assert!(!is_windows_installer(Path::new(
             "frp-desk_0.0.4_linux_amd64.AppImage"
         )));
+    }
+
+    #[test]
+    fn cleans_pending_installer_only_after_update_completes() {
+        let dir =
+            std::env::temp_dir().join(format!("frpdesk-cleanup-pending-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = ConfigStore::from_root(dir.clone());
+        store.ensure_dirs();
+        let file = store
+            .updates_dir()
+            .join("frp-desk_0.0.5.202701011800_windows_amd64-setup.exe");
+        fs::write(&file, b"installer").unwrap();
+
+        let pending = PendingUpdateCleanup {
+            file_name: "frp-desk_0.0.5.202701011800_windows_amd64-setup.exe".to_string(),
+            prev_version: "0.0.5".to_string(),
+            prev_exe_mtime_secs: 1000,
+            prev_exe_size: 2048,
+        };
+
+        // Unchanged exe + same version => keep installer (e.g. user cancelled setup).
+        let (clear, removed) =
+            cleanup_updates_with_fp(&store, Some(&pending), "0.0.5", (1000, 2048));
+        assert!(!clear);
+        assert!(removed.is_empty());
+        assert!(file.exists());
+
+        // Exe fingerprint changed (same-base pre-release updated) => delete & clear marker.
+        let (clear, removed) =
+            cleanup_updates_with_fp(&store, Some(&pending), "0.0.5", (1200, 2048));
+        assert!(clear);
+        assert_eq!(removed, vec![pending.file_name]);
+        assert!(!file.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleans_temp_and_older_installers_and_rejects_traversal() {
+        let dir =
+            std::env::temp_dir().join(format!("frpdesk-cleanup-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = ConfigStore::from_root(dir.clone());
+        store.ensure_dirs();
+
+        let tmp = store.updates_dir().join(".download-partial.exe");
+        let old = store
+            .updates_dir()
+            .join("frp-desk_0.0.4.202701011713_windows_amd64-setup.exe");
+        let newer = store
+            .updates_dir()
+            .join("frp-desk_0.0.6.202701020000_windows_amd64-setup.exe");
+        let outside = dir.join("keep.txt");
+        fs::write(&tmp, b"tmp").unwrap();
+        fs::write(&old, b"old").unwrap();
+        fs::write(&newer, b"new").unwrap();
+        fs::write(&outside, b"safe").unwrap();
+
+        let bad_pending = PendingUpdateCleanup {
+            file_name: "../keep.txt".to_string(),
+            prev_version: "0.0.4".to_string(),
+            prev_exe_mtime_secs: 1,
+            prev_exe_size: 1,
+        };
+        let (clear, mut removed) =
+            cleanup_updates_with_fp(&store, Some(&bad_pending), "0.0.5", (2, 2));
+        removed.sort();
+        assert!(clear);
+        assert!(!tmp.exists());
+        assert!(!old.exists());
+        assert!(newer.exists());
+        assert!(outside.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

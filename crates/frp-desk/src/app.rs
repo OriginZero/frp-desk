@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,8 +11,9 @@ use cpui_desktop::{SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use frp_core::{
     AppConfig, AppUpdateRelease, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease,
     InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel, MAX_RECONNECT_ATTEMPTS, ProbeResult,
-    ProcessState, ProxyConfig, ProxyType, ResolvedLanguage, UpdateCheckResult,
-    UpdateDownloadOutcome, autostart, import_frpc_toml, reconnect_delay_secs, release, updater,
+    ProcessState, ProxyConfig, ProxyType, ResolvedLanguage, TrafficRate, TrafficTracker,
+    UpdateCheckResult, UpdateDownloadOutcome, autostart, import_frpc_toml, reconnect_delay_secs,
+    release, updater,
 };
 
 use crate::APP_ID;
@@ -128,6 +131,10 @@ pub struct FrpDeskApp {
     next_toast_id: u64,
     theme_dirty: bool,
     last_poll: Instant,
+    pub traffic: TrafficRate,
+    traffic_tracker: TrafficTracker,
+    last_traffic_poll: Instant,
+    traffic_ticker_active: Arc<AtomicBool>,
     last_icon_badge: IconBadge,
     last_running_count: usize,
     ui_waker: Option<Waker>,
@@ -181,6 +188,24 @@ impl FrpDeskApp {
         let mut manager = FrpManager::new(store.clone());
         manager.push_global(LogLevel::Info, i18n::tr(active_lang).app_ready_log);
 
+        // Automatically remove completed update installers & stale temp downloads.
+        let (clear_pending, removed_files) = updater::cleanup_updates_on_startup(
+            &store,
+            config.pending_update_cleanup.as_ref(),
+            env!("CARGO_PKG_VERSION"),
+        );
+        if clear_pending {
+            config.pending_update_cleanup = None;
+            let _ = store.save(&config);
+        }
+        for name in removed_files {
+            let msg = match active_lang {
+                ResolvedLanguage::ZhCn => format!("已自动清理更新安装包：{name}"),
+                ResolvedLanguage::EnUs => format!("Cleaned up update installer: {name}"),
+            };
+            manager.push_global(LogLevel::Info, msg);
+        }
+
         let installed_frpcs = release::list_installed(&store);
         let binary_status = FrpManager::resolve_binary_with_store(
             &config.frpc_binary_path,
@@ -232,6 +257,10 @@ impl FrpDeskApp {
             next_toast_id: 1,
             theme_dirty: false,
             last_poll: Instant::now(),
+            traffic: TrafficRate::default(),
+            traffic_tracker: TrafficTracker::new(),
+            last_traffic_poll: Instant::now(),
+            traffic_ticker_active: Arc::new(AtomicBool::new(false)),
             last_icon_badge: IconBadge::Idle,
             last_running_count: 0,
             ui_waker: None,
@@ -439,6 +468,13 @@ impl FrpDeskApp {
             return false;
         };
         let exit_for_install = cfg!(target_os = "windows") && updater::is_windows_installer(&path);
+        // Record pending cleanup marker before launching so the new version deletes
+        // the installer automatically on its first startup (even for same-base pre-releases).
+        let prev_marker = self.config.pending_update_cleanup.clone();
+        self.config.pending_update_cleanup =
+            updater::record_pending_cleanup(&path, env!("CARGO_PKG_VERSION"));
+        self.save_config();
+
         match updater::launch_installer(&path) {
             Ok(()) => {
                 if exit_for_install {
@@ -456,6 +492,8 @@ impl FrpDeskApp {
                 false
             }
             Err(e) => {
+                self.config.pending_update_cleanup = prev_marker;
+                self.save_config();
                 self.notify(Tone::Danger, e);
                 false
             }
@@ -1116,6 +1154,37 @@ impl FrpDeskApp {
                 }
             }
         }
+
+        // Sample per-process I/O traffic rates every 1s while any instance is running.
+        let pids = self.manager.running_pids();
+        if pids.is_empty() {
+            if self.traffic_ticker_active.swap(false, Ordering::Relaxed) {
+                self.traffic_tracker.reset();
+                self.traffic = TrafficRate::default();
+            }
+        } else {
+            if !self.traffic_ticker_active.swap(true, Ordering::Relaxed) {
+                self.traffic_tracker.reset();
+                self.last_traffic_poll = Instant::now();
+                self.traffic = self.traffic_tracker.sample_pids(&pids, Instant::now());
+                if let Some(waker) = self.ui_waker.clone() {
+                    let active = Arc::clone(&self.traffic_ticker_active);
+                    thread::spawn(move || {
+                        while active.load(Ordering::Relaxed) {
+                            thread::sleep(Duration::from_secs(1));
+                            if !active.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            waker.wake();
+                        }
+                    });
+                }
+            } else if self.last_traffic_poll.elapsed() >= Duration::from_secs(1) {
+                let now = Instant::now();
+                self.last_traffic_poll = now;
+                self.traffic = self.traffic_tracker.sample_pids(&pids, now);
+            }
+        }
     }
 
     fn schedule_reconnect(&mut self, instance_id: &str) {
@@ -1334,6 +1403,7 @@ impl App for FrpDeskApp {
 
     fn update(&mut self, app: &mut AppControl<'_>) {
         if self.quitting {
+            self.traffic_ticker_active.store(false, Ordering::Relaxed);
             self.manager.stop_all();
             app.quit();
             return;

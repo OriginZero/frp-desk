@@ -1,5 +1,5 @@
 use cpui::{IconName, Sizing, Ui};
-use frp_core::{Language, ResolvedLanguage, ThemeMode};
+use frp_core::{ResolvedLanguage, ThemeMode, format_rate};
 
 use crate::app::{FrpDeskApp, NavPage};
 use crate::views::{self, page_title};
@@ -105,16 +105,18 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
             ui.spacer();
 
-            // Bottom live status card + theme toggle
+            // Bottom live status card + full-width theme toggle
             ui.column()
                 .w_fill()
                 .p(12)
-                .gap(8)
+                .gap(10)
                 .rounded(12)
                 .bg(t.muted)
+                .border(1, t.border)
                 .children(|ui| {
                     ui.row()
                         .w_fill()
+                        .px(2)
                         .items_center()
                         .justify_between()
                         .children(|ui| {
@@ -138,44 +140,85 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             });
                         });
 
-                    ui.row().w_fill().gap(6).children(|ui| {
-                        let is_dark = t.is_dark();
-                        if ui
-                            .button(if is_dark {
-                                s.theme_light_short
-                            } else {
-                                s.theme_dark_short
-                            })
-                            .icon(if is_dark {
-                                IconName::Sun
-                            } else {
-                                IconName::Moon
-                            })
-                            .small()
-                            .ghost()
-                            .w_fill()
-                            .clicked()
-                        {
-                            app.config.theme_mode = if is_dark {
-                                ThemeMode::Light
-                            } else {
-                                ThemeMode::Dark
-                            };
-                            app.mark_theme_dirty();
+                    ui.separator();
+
+                    // Live process I/O traffic rate estimate (up / down)
+                    let (up_num, up_unit, down_num, down_unit) = if app.traffic.supported {
+                        let (un, uu) = format_rate(app.traffic.up_bps);
+                        let (dn, du) = format_rate(app.traffic.down_bps);
+                        (un, uu, dn, du)
+                    } else {
+                        ("—".to_string(), "", "—".to_string(), "")
+                    };
+                    let traffic_tip = match app.lang() {
+                        ResolvedLanguage::ZhCn => {
+                            "基于本地 FRPC 进程 I/O 估算的实时读写速率（非服务端统计）"
                         }
-                        let lang_btn = match app.lang() {
-                            ResolvedLanguage::ZhCn => "EN",
-                            ResolvedLanguage::EnUs => "中文",
+                        ResolvedLanguage::EnUs => {
+                            "Estimated from local FRPC process I/O (not server-side metrics)"
+                        }
+                    };
+                    let (_, traffic_resp) = ui
+                        .column()
+                        .w_fill()
+                        .px(2)
+                        .gap(4)
+                        .children_with_response(|ui| {
+                            traffic_row(ui, IconName::ArrowUp, t.warning, &up_num, up_unit);
+                            traffic_row(ui, IconName::ArrowDown, t.accent, &down_num, down_unit);
+                        });
+                    ui.tooltip(&traffic_resp, traffic_tip);
+
+                    ui.separator();
+
+                    let is_dark = t.is_dark();
+                    if ui
+                        .button(if is_dark {
+                            s.theme_light_short
+                        } else {
+                            s.theme_dark_short
+                        })
+                        .icon(if is_dark {
+                            IconName::Sun
+                        } else {
+                            IconName::Moon
+                        })
+                        .small()
+                        .outline()
+                        .w_fill()
+                        .clicked()
+                    {
+                        app.config.theme_mode = if is_dark {
+                            ThemeMode::Light
+                        } else {
+                            ThemeMode::Dark
                         };
-                        if ui.button(lang_btn).small().ghost().clicked() {
-                            app.config.language = match app.lang() {
-                                ResolvedLanguage::ZhCn => Language::EnUs,
-                                ResolvedLanguage::EnUs => Language::ZhCn,
-                            };
-                            app.mark_language_dirty();
-                        }
-                    });
+                        app.mark_theme_dirty();
+                    }
                 });
+        });
+}
+
+fn traffic_row(ui: &mut Ui<'_>, icon: IconName, color: cpui::Color, value: &str, unit: &str) {
+    ui.row()
+        .w_fill()
+        .items_center()
+        .justify_between()
+        .gap(6)
+        .children(|ui| {
+            ui.icon(icon).size(13).text_color(color);
+            ui.row().gap(6).items_center().children(|ui| {
+                ui.text(value)
+                    .text_size(12)
+                    .mono()
+                    .font_semibold()
+                    .text_color(color);
+                if !unit.is_empty() {
+                    ui.row().w(34).justify_end().children(|ui| {
+                        ui.text(unit).text_size(11).muted();
+                    });
+                }
+            });
         });
 }
 

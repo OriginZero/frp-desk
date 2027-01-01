@@ -189,6 +189,14 @@ impl FrpManager {
             .count()
     }
 
+    pub fn running_pids(&self) -> Vec<u32> {
+        self.runtimes
+            .values()
+            .filter(|r| r.state == ProcessState::Running)
+            .filter_map(|r| r.pid)
+            .collect()
+    }
+
     pub fn error_count(&self) -> usize {
         self.runtimes
             .values()
@@ -566,7 +574,7 @@ impl FrpManager {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let start = Instant::now();
-            let addr_str = format!("{host}:{port}");
+            let addr_str = format_host_port(&host, port);
             let result = match addr_str.to_socket_addrs() {
                 Ok(mut addrs) => match addrs.next() {
                     Some(addr) => TcpStream::connect_timeout(&addr, Duration::from_millis(800)),
@@ -715,12 +723,28 @@ fn push_ring(buf: &mut VecDeque<LogEntry>, entry: LogEntry) {
     buf.push_back(entry);
 }
 
+fn format_host_port(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    let effective = if trimmed.is_empty() {
+        "127.0.0.1"
+    } else {
+        trimmed
+    };
+    if effective.starts_with('[') && effective.ends_with(']') {
+        format!("{effective}:{port}")
+    } else if effective.contains(':') {
+        format!("[{effective}]:{port}")
+    } else {
+        format!("{effective}:{port}")
+    }
+}
+
 fn local_http_request(
     ws: &WebServerConfig,
     method: &str,
     path: &str,
 ) -> Result<(u16, String), String> {
-    let addr = format!("{}:{}", ws.addr, ws.port);
+    let addr = format_host_port(&ws.addr, ws.port);
     let sock_addr = addr
         .to_socket_addrs()
         .map_err(|e| e.to_string())?
@@ -860,6 +884,16 @@ mod tests {
             LogLevel::Error
         );
         assert_eq!(LogLevel::parse_line("连接失败"), LogLevel::Error);
+    }
+
+    #[test]
+    fn formats_ipv4_ipv6_and_empty_host_port() {
+        assert_eq!(format_host_port("127.0.0.1", 8080), "127.0.0.1:8080");
+        assert_eq!(format_host_port("", 8080), "127.0.0.1:8080");
+        assert_eq!(format_host_port("   ", 22), "127.0.0.1:22");
+        assert_eq!(format_host_port("::1", 7400), "[::1]:7400");
+        assert_eq!(format_host_port("[::1]", 7400), "[::1]:7400");
+        assert_eq!(format_host_port("localhost", 3000), "localhost:3000");
     }
 
     #[test]
