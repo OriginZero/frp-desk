@@ -32,6 +32,7 @@ fn main() -> Result<(), cpui::Error> {
         .app_id(APP_ID)
         .size(1120, 740)
         .min_size(640, 500)
+        .integrated_title_bar(true)
         .icon(app_icon(IconBadge::Idle))
         .appearance(appearance)
         .themes(light, dark);

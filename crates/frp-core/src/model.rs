@@ -131,6 +131,25 @@ impl GhProxyPreset {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+impl UpdateChannel {
+    pub const ALL: [UpdateChannel; 2] = [Self::Stable, Self::Beta];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "稳定版",
+            Self::Beta => "测试版",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
     None,
@@ -458,7 +477,21 @@ pub struct AppConfig {
     pub download_proxy: GhProxyPreset,
     #[serde(default)]
     pub custom_proxy_url: String,
+    #[serde(default)]
+    pub update_channel: UpdateChannel,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub notify_updates: bool,
+    #[serde(default)]
+    pub last_update_check_ts: u64,
+    #[serde(default)]
+    pub last_update_check_source: String,
     pub instances: Vec<InstanceConfig>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppConfig {
@@ -474,6 +507,11 @@ impl Default for AppConfig {
             download_route: DownloadRoute::Auto,
             download_proxy: GhProxyPreset::GhProxyCom,
             custom_proxy_url: String::new(),
+            update_channel: UpdateChannel::Stable,
+            auto_check_updates: true,
+            notify_updates: true,
+            last_update_check_ts: 0,
+            last_update_check_source: String::new(),
             instances: vec![sample_demo_instance()],
         }
     }

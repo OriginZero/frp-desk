@@ -4,6 +4,7 @@ pub mod model;
 pub mod release;
 pub mod storage;
 pub mod toml_gen;
+pub mod updater;
 
 pub use manager::{
     FrpEvent, FrpManager, InstanceRuntime, LogEntry, LogLevel, ProbeResult, ProcessState,
@@ -11,8 +12,10 @@ pub use manager::{
 };
 pub use model::{
     AccentPreset, AppConfig, AuthMethod, DownloadRoute, GhProxyPreset, InstanceConfig, LogConfig,
-    ProxyConfig, ProxyType, ThemeMode, TransportConfig, TransportProtocol, WebServerConfig,
+    ProxyConfig, ProxyType, ThemeMode, TransportConfig, TransportProtocol, UpdateChannel,
+    WebServerConfig,
 };
 pub use release::{DownloadOptions, FrpRelease, InstallOutcome, InstalledFrpc};
 pub use storage::ConfigStore;
 pub use toml_gen::{generate_frpc_toml, import_frpc_toml};
+pub use updater::{AppUpdateRelease, UpdateCheckResult, UpdateDownloadOutcome};

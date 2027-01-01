@@ -44,8 +44,8 @@ frp-desk/
 
 详见 [AGENTS.md](AGENTS.md)：
 - **正式版**：`vMAJOR.MINOR.PATCH`（如 `v0.1.0`）
-- **预发布版**：`vMAJOR.MINOR.PATCH.YYYYMMDD`（如 `v0.0.1.20270101`）或 `vMAJOR.MINOR.PATCH-<label>`，CI 自动校验格式并标记为 GitHub **Pre-release**。
-- WiX MSI 内部 `Version` 会自动剥离第 4 段 `.YYYYMMDD`（因为 MSI 数字段上限为 `65535`），产物文件名仍保留完整版本。
+- **预发布版**：`vMAJOR.MINOR.PATCH.YYYYMMDDHHMM`（如 `v0.0.2.202701011604`，支持同日多次测试发包），也兼容 `.YYYYMMDD` 与 `-<label>`，CI 自动校验格式并标记为 GitHub **Pre-release**。
+- WiX MSI 内部 `Version` 会自动剥离第 4 段时间戳（因为 MSI 数字段上限为 `65535`），产物文件名仍保留完整版本。
 
 ## 构建与运行
 

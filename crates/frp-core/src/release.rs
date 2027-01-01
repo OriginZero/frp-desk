@@ -241,7 +241,11 @@ pub fn parse_sha256_checksum(content: &str, asset_name: &str) -> Option<String> 
     None
 }
 
-fn build_agent(connect_secs: u64, recv_resp_secs: u64, per_read_secs: u64) -> ureq::Agent {
+pub(crate) fn build_agent(
+    connect_secs: u64,
+    recv_resp_secs: u64,
+    per_read_secs: u64,
+) -> ureq::Agent {
     // Keep `ring` to avoid requiring CMake/NASM (aws-lc-rs) for cross-platform builds.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -260,7 +264,7 @@ fn build_agent(connect_secs: u64, recv_resp_secs: u64, per_read_secs: u64) -> ur
 }
 
 /// Detect TLS `close_notify`-omission or abrupt peer close at EOF.
-fn is_eof_close_error(err: &io::Error) -> bool {
+pub(crate) fn is_eof_close_error(err: &io::Error) -> bool {
     if err.kind() == io::ErrorKind::UnexpectedEof {
         return true;
     }
@@ -650,7 +654,7 @@ fn extract_frpc_from_zip(archive_path: &Path, dest_bin: &Path) -> Result<(), Str
 }
 
 /// Minimal zero-dependency FIPS 180-4 SHA-256 hasher for verifying release archives.
-struct Sha256 {
+pub(crate) struct Sha256 {
     state: [u32; 8],
     buf: [u8; 64],
     buf_len: usize,
@@ -671,7 +675,7 @@ impl Sha256 {
         0xc67178f2,
     ];
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -683,7 +687,7 @@ impl Sha256 {
         }
     }
 
-    fn update(&mut self, mut data: &[u8]) {
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
         self.total_len = self.total_len.wrapping_add(data.len() as u64);
         while !data.is_empty() {
             let take = (64 - self.buf_len).min(data.len());
@@ -698,7 +702,7 @@ impl Sha256 {
         }
     }
 
-    fn finalize_hex(mut self) -> String {
+    pub(crate) fn finalize_hex(mut self) -> String {
         let bit_len = self.total_len.wrapping_mul(8);
         self.buf[self.buf_len] = 0x80;
         self.buf_len += 1;

@@ -47,6 +47,10 @@ impl ConfigStore {
         self.root.join("bin")
     }
 
+    pub fn updates_dir(&self) -> PathBuf {
+        self.root.join("updates")
+    }
+
     pub fn version_dir(&self, version: &str) -> PathBuf {
         self.bins_dir().join(version)
     }
@@ -90,6 +94,7 @@ impl ConfigStore {
         let _ = fs::create_dir_all(self.runtime_dir());
         let _ = fs::create_dir_all(self.logs_dir());
         let _ = fs::create_dir_all(self.bins_dir());
+        let _ = fs::create_dir_all(self.updates_dir());
     }
 }
 

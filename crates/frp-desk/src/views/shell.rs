@@ -42,6 +42,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
 fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
+    let bar = ui.title_bar_insets();
     let running = app.manager.running_count();
     let total_instances = app.config.instances.len();
     let error_count = app.manager.error_count();
@@ -50,17 +51,23 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         .w(218)
         .h_fill()
         .p(14)
+        .pt(if bar.left > 0.0 {
+            bar.height.max(14.0)
+        } else {
+            14.0
+        })
         .gap(6)
         .bg(t.surface)
         .border_r(1, t.border)
         .children(|ui| {
-            // Brand header (FlClash-like clean logo row)
+            // Brand header (FlClash-like clean logo row, draggable for integrated title bar)
             ui.row()
                 .w_fill()
                 .px(8)
                 .py(10)
                 .gap(10)
                 .items_center()
+                .drag_window()
                 .children(|ui| {
                     ui.row()
                         .w(34)
@@ -100,8 +107,14 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 ui.sidebar_item(&mut app.page, NavPage::Logs, "日志")
                     .icon(IconName::Terminal);
             }
-            ui.sidebar_item(&mut app.page, NavPage::Settings, "设置")
-                .icon(IconName::Settings);
+            if app.available_update.is_some() {
+                ui.sidebar_item(&mut app.page, NavPage::Settings, "设置")
+                    .icon(IconName::Settings)
+                    .badge("新版本");
+            } else {
+                ui.sidebar_item(&mut app.page, NavPage::Settings, "设置")
+                    .icon(IconName::Settings);
+            }
 
             ui.spacer();
 
@@ -166,18 +179,25 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
 fn render_topbar(ui: &mut Ui<'_>, app: &mut FrpDeskApp, compact: bool) {
     let t = ui.theme();
+    let bar = ui.title_bar_insets();
     let (title, subtitle) = page_title(app.page);
     let running = app.manager.running_count();
+    let pad_x = if compact { 14.0 } else { 24.0 };
+    let pad_l = if compact { pad_x + bar.left } else { pad_x };
+    let pad_r = pad_x + bar.right;
 
     ui.row()
         .w_fill()
-        .px(if compact { 14 } else { 24 })
+        .min_h(bar.height.max(54.0))
+        .pl(pad_l)
+        .pr(pad_r)
         .py(12)
         .bg(t.surface)
         .border_b(1, t.border)
         .items_center()
         .justify_between()
         .gap(12)
+        .drag_window()
         .children(|ui| {
             ui.column().gap(2).children(|ui| {
                 ui.heading(title)

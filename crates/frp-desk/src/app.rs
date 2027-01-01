@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use cpui::{App, AppControl, Options, Tone, Ui, Waker, Window};
 use cpui_desktop::{SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use frp_core::{
-    AppConfig, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease, InstallOutcome,
-    InstalledFrpc, InstanceConfig, LogLevel, ProbeResult, ProcessState, ProxyConfig, ProxyType,
-    autostart, import_frpc_toml, release,
+    AppConfig, AppUpdateRelease, ConfigStore, DownloadOptions, FrpEvent, FrpManager, FrpRelease,
+    InstallOutcome, InstalledFrpc, InstanceConfig, LogLevel, ProbeResult, ProcessState,
+    ProxyConfig, ProxyType, UpdateCheckResult, UpdateDownloadOutcome, autostart, import_frpc_toml,
+    release, updater,
 };
 
 use crate::APP_ID;
@@ -108,6 +109,13 @@ pub struct FrpDeskApp {
     pub download_status: Option<(String, u64, u64)>,
     pub release_error: Option<String>,
     release_rx: Option<Receiver<ReleaseBgMsg>>,
+    pub checking_update: bool,
+    pub available_update: Option<AppUpdateRelease>,
+    pub update_download_status: Option<(String, u64, u64)>,
+    pub downloaded_update_path: Option<std::path::PathBuf>,
+    pub update_error: Option<String>,
+    update_rx: Option<Receiver<UpdateBgMsg>>,
+    auto_update_triggered: bool,
     pub autostart_enabled: bool,
     pub toasts: Vec<ToastMsg>,
     next_toast_id: u64,
@@ -133,6 +141,22 @@ enum ReleaseBgMsg {
     Finished {
         version: String,
         result: Result<InstallOutcome, String>,
+    },
+}
+
+enum UpdateBgMsg {
+    Checked {
+        silent: bool,
+        result: Result<UpdateCheckResult, String>,
+    },
+    Progress {
+        version: String,
+        downloaded: u64,
+        total: u64,
+    },
+    Finished {
+        version: String,
+        result: Result<UpdateDownloadOutcome, String>,
     },
 }
 
@@ -180,6 +204,13 @@ impl FrpDeskApp {
             download_status: None,
             release_error: None,
             release_rx: None,
+            checking_update: false,
+            available_update: None,
+            update_download_status: None,
+            downloaded_update_path: None,
+            update_error: None,
+            update_rx: None,
+            auto_update_triggered: false,
             autostart_enabled,
             toasts: Vec::new(),
             next_toast_id: 1,
@@ -316,6 +347,76 @@ impl FrpDeskApp {
         self.save_config();
         self.refresh_binary_status();
         self.notify(Tone::Success, format!("已切换 frpc 内核至 v{version}"));
+    }
+
+    pub fn check_for_update(&mut self, waker: Waker, silent: bool) {
+        if self.checking_update {
+            return;
+        }
+        self.checking_update = true;
+        if !silent {
+            self.update_error = None;
+        }
+        let channel = self.config.update_channel;
+        let opts = self.download_options();
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        thread::spawn(move || {
+            let result = updater::check_for_update(&current, channel, &opts);
+            let _ = tx.send(UpdateBgMsg::Checked { silent, result });
+            waker.wake();
+        });
+    }
+
+    pub fn download_app_update(&mut self, rel: AppUpdateRelease, waker: Waker) {
+        if self.update_download_status.is_some() {
+            return;
+        }
+        let version = rel.version.clone();
+        self.update_error = None;
+        self.downloaded_update_path = None;
+        self.update_download_status = Some((version.clone(), 0, rel.asset_size));
+        let store = self.store.clone();
+        let opts = self.download_options();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        thread::spawn(move || {
+            let tx_p = tx.clone();
+            let ver_p = version.clone();
+            let wake_p = waker.clone();
+            let result = updater::download_update(&store, &rel, &opts, move |downloaded, total| {
+                let _ = tx_p.send(UpdateBgMsg::Progress {
+                    version: ver_p.clone(),
+                    downloaded,
+                    total,
+                });
+                wake_p.wake();
+            });
+            let _ = tx.send(UpdateBgMsg::Finished { version, result });
+            waker.wake();
+        });
+    }
+
+    pub fn open_downloaded_update(&mut self) {
+        if let Some(path) = self.downloaded_update_path.clone()
+            && let Err(e) = updater::open_path(&path)
+        {
+            self.notify(Tone::Danger, e);
+        }
+    }
+
+    pub fn open_updates_dir(&mut self) {
+        self.store.ensure_dirs();
+        if let Err(e) = updater::open_path(&self.store.updates_dir()) {
+            self.notify(Tone::Danger, e);
+        }
+    }
+
+    pub fn open_release_page(&mut self, url: &str) {
+        if let Err(e) = updater::open_with_system(url) {
+            self.notify(Tone::Danger, e);
+        }
     }
 
     pub fn remove_managed_version(&mut self, version: &str) {
@@ -630,6 +731,96 @@ impl FrpDeskApp {
             }
         }
 
+        let mut update_msgs = Vec::new();
+        if let Some(rx) = &self.update_rx {
+            while let Ok(msg) = rx.try_recv() {
+                update_msgs.push(msg);
+            }
+        }
+        for msg in update_msgs {
+            match msg {
+                UpdateBgMsg::Checked { silent, result } => {
+                    self.checking_update = false;
+                    self.update_rx = None;
+                    match result {
+                        Ok(res) => {
+                            self.config.last_update_check_ts = res.checked_at_ts;
+                            self.config.last_update_check_source = res.source_label.clone();
+                            self.save_config();
+                            self.update_error = None;
+                            if let Some(latest) = res.latest {
+                                let ver = latest.version.clone();
+                                self.available_update = Some(latest);
+                                if !silent || self.config.notify_updates {
+                                    self.notify(
+                                        Tone::Accent,
+                                        format!(
+                                            "发现新版本 FRPDesk v{ver}（来源：{}）",
+                                            res.source_label
+                                        ),
+                                    );
+                                }
+                                self.manager.push_global(
+                                    LogLevel::Info,
+                                    format!(
+                                        "发现新版本 FRPDesk v{ver}（来源：{}）",
+                                        res.source_label
+                                    ),
+                                );
+                            } else {
+                                self.available_update = None;
+                                if !silent {
+                                    self.notify(
+                                        Tone::Success,
+                                        format!("已是最新版本 v{}", res.current_version),
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            if !silent {
+                                self.update_error = Some(err.clone());
+                                self.notify(Tone::Danger, err);
+                            } else {
+                                self.manager.push_global(LogLevel::Warn, err);
+                            }
+                        }
+                    }
+                }
+                UpdateBgMsg::Progress {
+                    version,
+                    downloaded,
+                    total,
+                } => {
+                    self.update_download_status = Some((version, downloaded, total));
+                }
+                UpdateBgMsg::Finished { version, result } => {
+                    self.update_download_status = None;
+                    self.update_rx = None;
+                    match result {
+                        Ok(outcome) => {
+                            let verify_note = if outcome.sha256_verified {
+                                "（SHA-256 已校验）"
+                            } else {
+                                "（无校验文件）"
+                            };
+                            let msg = format!(
+                                "已通过 {} 下载更新包 v{version}{verify_note}，请点击「打开安装包」安装",
+                                outcome.source_label
+                            );
+                            self.downloaded_update_path = Some(outcome.path);
+                            self.manager.push_global(LogLevel::Info, msg.clone());
+                            self.notify(Tone::Success, msg);
+                        }
+                        Err(err) => {
+                            self.update_error = Some(err.clone());
+                            self.notify(Tone::Danger, err);
+                        }
+                    }
+                }
+            }
+        }
+
         let events = self.manager.drain_events();
         for ev in events {
             match ev {
@@ -665,6 +856,7 @@ impl FrpDeskApp {
             .app_id(APP_ID)
             .size(1120, 740)
             .min_size(640, 500)
+            .integrated_title_bar(true)
             .icon(app_icon(self.last_icon_badge))
             .appearance(appearance_from_mode(self.config.theme_mode))
             .themes(light, dark)
@@ -779,6 +971,17 @@ impl App for FrpDeskApp {
 
         self.process_events();
         self.sync_tray(app.waker());
+
+        // Auto-check updates once every 24h when enabled.
+        if !self.auto_update_triggered {
+            self.auto_update_triggered = true;
+            if self.config.auto_check_updates
+                && updater::now_unix_secs().saturating_sub(self.config.last_update_check_ts)
+                    >= 86_400
+            {
+                self.check_for_update(app.waker(), true);
+            }
+        }
 
         // Handle second launch activations -> focus main window.
         if let Some(single) = &self.single {
