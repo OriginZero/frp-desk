@@ -15,7 +15,7 @@
 ---
 
 <p align="center">
-  <img src="assets/preview.png" width="880" alt="FRPDesk screenshot" />
+  <img src="assets/preview_en.png" width="880" alt="FRPDesk screenshot" />
 </p>
 
 ## Features
