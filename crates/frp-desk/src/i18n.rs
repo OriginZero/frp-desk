@@ -174,6 +174,7 @@ pub struct Strings {
     pub error_badge: &'static str,
     pub ready_badge: &'static str,
     pub in_use_badge: &'static str,
+    pub tunnel_ok_badge: &'static str,
     pub unreachable_badge: &'static str,
 
     // Dashboard
@@ -418,6 +419,7 @@ const ZH: Strings = Strings {
     error_badge: "异常",
     ready_badge: "已就绪",
     in_use_badge: "使用中",
+    tunnel_ok_badge: "已注册",
     unreachable_badge: "不可达",
 
     svc_running: "隧道服务运行中",
@@ -454,7 +456,7 @@ const ZH: Strings = Strings {
 
     proxy_search_placeholder: "搜索隧道名称、端口、域名或备注…",
     all_instances: "全部实例",
-    probe_all: "探测全部本地端口",
+    probe_all: "探测全部",
     new_tunnel: "新建隧道",
     no_matching_tunnels: "没有匹配的隧道",
     no_matching_tunnels_desc: "调整筛选条件，或点击上方「新建隧道」添加代理规则。",
@@ -648,6 +650,7 @@ const EN: Strings = Strings {
     error_badge: "Error",
     ready_badge: "Ready",
     in_use_badge: "Active",
+    tunnel_ok_badge: "Registered",
     unreachable_badge: "Unreachable",
 
     svc_running: "Tunnel service running",
@@ -684,7 +687,7 @@ const EN: Strings = Strings {
 
     proxy_search_placeholder: "Search name, port, domain, or note…",
     all_instances: "All Instances",
-    probe_all: "Probe All Local Ports",
+    probe_all: "Probe All",
     new_tunnel: "New Proxy",
     no_matching_tunnels: "No matching proxies",
     no_matching_tunnels_desc: "Adjust filters or click New Proxy to add a rule.",

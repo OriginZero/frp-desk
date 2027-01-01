@@ -41,6 +41,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .clicked()
                     {
                         let mut count = 0usize;
+                        let waker = ui.waker();
                         for inst in &app.config.instances {
                             if !app.proxy_instance_filter.is_empty()
                                 && app.proxy_instance_filter != inst.id
@@ -48,20 +49,14 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 continue;
                             }
                             for p in &inst.proxies {
-                                let waker = ui.waker();
-                                app.manager.probe_local_with_notify(
-                                    p.id.clone(),
-                                    p.local_ip.clone(),
-                                    p.local_port,
-                                    move || waker.wake(),
-                                );
+                                app.probe_proxy(&inst.server_addr, p, Some(waker.clone()));
                                 count += 1;
                             }
                         }
                         let msg = match lang {
-                            ResolvedLanguage::ZhCn => format!("正在探测 {count} 个本地端口…"),
+                            ResolvedLanguage::ZhCn => format!("正在探测 {count} 条隧道…"),
                             ResolvedLanguage::EnUs => {
-                                format!("Probing {count} local port(s)…")
+                                format!("Probing {count} proxy rule(s)…")
                             }
                         };
                         app.notify(Tone::Neutral, msg);
@@ -170,6 +165,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             let public_addr = proxy.public_endpoint(&server_addr);
                             let local_addr = proxy.local_endpoint();
                             let probe = app.probes.get(&proxy.id).cloned();
+                            let pub_probe = app.public_probes.get(&proxy.id).cloned();
                             let rt = app.manager.runtime(&inst_id);
                             let inst_running = rt.state == ProcessState::Running;
                             let proxy_rt = rt.proxy_status(&proxy.name).cloned();
@@ -213,29 +209,48 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         });
 
                                     ui.column().gap(4).children(|ui| {
-                                        ui.row().w_fill().gap(10).justify_between().children(
-                                            |ui| {
+                                        ui.row()
+                                            .w_fill()
+                                            .gap(10)
+                                            .items_center()
+                                            .justify_between()
+                                            .children(|ui| {
                                                 ui.text(s.public_addr).text_size(12).muted();
-                                                ui.text(&public_addr)
-                                                    .text_size(12)
-                                                    .mono()
-                                                    .truncate();
-                                            },
-                                        );
-                                        ui.row().w_fill().gap(10).justify_between().children(
-                                            |ui| {
-                                                ui.text(s.local_addr).text_size(12).muted();
-                                                ui.text(&local_addr)
-                                                    .text_size(12)
-                                                    .mono()
-                                                    .truncate();
-                                            },
-                                        );
-                                        ui.row().w_fill().gap(10).justify_between().children(
-                                            |ui| {
-                                                ui.text(s.belongs_to).text_size(12).muted();
                                                 ui.row().gap(6).items_center().children(|ui| {
-                                                    ui.text(&inst_name).text_size(12).muted();
+                                                    ui.text(&public_addr)
+                                                        .text_size(12)
+                                                        .mono()
+                                                        .truncate();
+                                                    match &pub_probe {
+                                                        Some(res) if res.ok => {
+                                                            let ms = res.latency_ms.unwrap_or(1);
+                                                            let tip = match lang {
+                                                                ResolvedLanguage::ZhCn => format!(
+                                                                    "公网端点 {public_addr} TCP 可达（{ms} ms）"
+                                                                ),
+                                                                ResolvedLanguage::EnUs => format!(
+                                                                    "Public endpoint {public_addr} reachable via TCP ({ms} ms)"
+                                                                ),
+                                                            };
+                                                            ui.badge(format!("{ms} ms"))
+                                                                .success()
+                                                                .tooltip(tip);
+                                                        }
+                                                        Some(_) => {
+                                                            let tip = match lang {
+                                                                ResolvedLanguage::ZhCn => format!(
+                                                                    "连不上公网端点 {public_addr}，请检查防火墙/安全组或 FRPS 状态"
+                                                                ),
+                                                                ResolvedLanguage::EnUs => format!(
+                                                                    "Cannot connect to public endpoint {public_addr}. Check firewall or FRPS status."
+                                                                ),
+                                                            };
+                                                            ui.badge(s.unreachable_badge)
+                                                                .danger()
+                                                                .tooltip(tip);
+                                                        }
+                                                        None => {}
+                                                    }
                                                     if inst_running && enabled {
                                                         match &proxy_rt {
                                                             Some(ps)
@@ -258,17 +273,106 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                                         "running",
                                                                     ) =>
                                                             {
-                                                                ui.badge(s.ok).success();
+                                                                let tip = match lang {
+                                                                    ResolvedLanguage::ZhCn => {
+                                                                        "隧道已在公网 FRPS 上注册并监听"
+                                                                    }
+                                                                    ResolvedLanguage::EnUs => {
+                                                                        "Tunnel registered on FRPS server"
+                                                                    }
+                                                                };
+                                                                ui.badge(s.tunnel_ok_badge)
+                                                                    .success()
+                                                                    .tooltip(tip);
                                                             }
                                                             Some(_) => {
                                                                 ui.badge(s.syncing_badge).warning();
                                                             }
                                                             None => {
-                                                                ui.badge(s.running_badge).success();
+                                                                let tip = match lang {
+                                                                    ResolvedLanguage::ZhCn => {
+                                                                        "FRPC 实例正在运行（等待状态同步）"
+                                                                    }
+                                                                    ResolvedLanguage::EnUs => {
+                                                                        "FRPC running (awaiting status sync)"
+                                                                    }
+                                                                };
+                                                                ui.badge(s.running_badge)
+                                                                    .success()
+                                                                    .tooltip(tip);
                                                             }
                                                         }
                                                     }
                                                 });
+                                            });
+                                        ui.row()
+                                            .w_fill()
+                                            .gap(10)
+                                            .items_center()
+                                            .justify_between()
+                                            .children(|ui| {
+                                                ui.text(s.local_addr).text_size(12).muted();
+                                                ui.row().gap(6).items_center().children(|ui| {
+                                                    ui.text(&local_addr)
+                                                        .text_size(12)
+                                                        .mono()
+                                                        .truncate();
+                                                    match &probe {
+                                                        Some(res) if res.ok => {
+                                                            let ms = res.latency_ms.unwrap_or(1);
+                                                            let tip = match lang {
+                                                                ResolvedLanguage::ZhCn => format!(
+                                                                    "本地端口 {local_addr} TCP 可达（{ms} ms）"
+                                                                ),
+                                                                ResolvedLanguage::EnUs => format!(
+                                                                    "Local port {local_addr} reachable via TCP ({ms} ms)"
+                                                                ),
+                                                            };
+                                                            ui.badge(format!("{ms} ms"))
+                                                                .success()
+                                                                .tooltip(tip);
+                                                        }
+                                                        Some(_) => {
+                                                            let tip = match lang {
+                                                                ResolvedLanguage::ZhCn => {
+                                                                    if proxy.proxy_type
+                                                                        == ProxyType::Udp
+                                                                    {
+                                                                        format!(
+                                                                            "无法探测本地端口 {local_addr}：UDP 隧道不支持 TCP 探测"
+                                                                        )
+                                                                    } else {
+                                                                        format!(
+                                                                            "连不上本地端口 {local_addr}，请确认本机服务已启动（点右下角探测图标重试）"
+                                                                        )
+                                                                    }
+                                                                }
+                                                                ResolvedLanguage::EnUs => {
+                                                                    if proxy.proxy_type
+                                                                        == ProxyType::Udp
+                                                                    {
+                                                                        format!(
+                                                                            "Cannot probe {local_addr}: UDP proxies are not TCP-probeable"
+                                                                        )
+                                                                    } else {
+                                                                        format!(
+                                                                            "Cannot connect to {local_addr}. Ensure the local service is running, then click Probe."
+                                                                        )
+                                                                    }
+                                                                }
+                                                            };
+                                                            ui.badge(s.unreachable_badge)
+                                                                .danger()
+                                                                .tooltip(tip);
+                                                        }
+                                                        None => {}
+                                                    }
+                                                });
+                                            });
+                                        ui.row().w_fill().gap(10).justify_between().children(
+                                            |ui| {
+                                                ui.text(s.belongs_to).text_size(12).muted();
+                                                ui.text(&inst_name).text_size(12).muted();
                                             },
                                         );
                                     });
@@ -281,23 +385,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         ui.alert(&ps.err).danger();
                                     }
 
-                                    if !proxy.remark.is_empty() {
-                                        ui.text(&proxy.remark).text_size(11).muted().truncate();
-                                    }
-
                                     ui.row().w_fill().gap(6).items_center().children(|ui| {
-                                        match probe {
-                                            Some(res) if res.ok => {
-                                                ui.badge(format!(
-                                                    "{} ms",
-                                                    res.latency_ms.unwrap_or(1)
-                                                ))
-                                                .success();
-                                            }
-                                            Some(_) => {
-                                                ui.badge(s.unreachable_badge).danger();
-                                            }
-                                            None => {}
+                                        if !proxy.remark.is_empty() {
+                                            ui.text(&proxy.remark).text_size(11).muted().truncate();
                                         }
 
                                         ui.spacer();
@@ -313,12 +403,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .clicked()
                                         {
                                             let waker = ui.waker();
-                                            app.manager.probe_local_with_notify(
-                                                proxy.id.clone(),
-                                                proxy.local_ip.clone(),
-                                                proxy.local_port,
-                                                move || waker.wake(),
-                                            );
+                                            app.probe_proxy(&server_addr, &proxy, Some(waker));
                                         }
                                         if ui
                                             .button(s.edit)

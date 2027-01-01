@@ -671,13 +671,27 @@ impl FrpManager {
         port: u16,
         on_done: impl FnOnce() + Send + 'static,
     ) {
+        self.probe_endpoint_with_notify(proxy_id, host, port, 800, on_done);
+    }
+
+    /// Probe any TCP endpoint (local or public) with a configurable timeout in milliseconds.
+    pub fn probe_endpoint_with_notify(
+        &self,
+        key: String,
+        host: String,
+        port: u16,
+        timeout_ms: u64,
+        on_done: impl FnOnce() + Send + 'static,
+    ) {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let start = Instant::now();
             let addr_str = format_host_port(&host, port);
             let result = match addr_str.to_socket_addrs() {
                 Ok(mut addrs) => match addrs.next() {
-                    Some(addr) => TcpStream::connect_timeout(&addr, Duration::from_millis(800)),
+                    Some(addr) => {
+                        TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms))
+                    }
                     None => Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
                         "无法解析地址",
@@ -688,13 +702,13 @@ impl FrpManager {
             let elapsed = start.elapsed().as_millis() as u64;
             let event = match result {
                 Ok(_) => FrpEvent::ProbeFinished(ProbeResult {
-                    proxy_id,
+                    proxy_id: key,
                     ok: true,
                     latency_ms: Some(elapsed.max(1)),
-                    detail: "本地端口可达".to_string(),
+                    detail: "端口可达".to_string(),
                 }),
                 Err(e) => FrpEvent::ProbeFinished(ProbeResult {
-                    proxy_id,
+                    proxy_id: key,
                     ok: false,
                     latency_ms: None,
                     detail: format!("不可达: {e}"),

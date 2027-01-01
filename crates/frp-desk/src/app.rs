@@ -131,6 +131,7 @@ pub struct FrpDeskApp {
     pub active_lang: ResolvedLanguage,
     lang_dirty: bool,
     pub probes: HashMap<String, ProbeResult>,
+    pub public_probes: HashMap<String, ProbeResult>,
     pub binary_status: Option<String>,
     pub installed_frpcs: Vec<InstalledFrpc>,
     pub available_releases: Vec<FrpRelease>,
@@ -257,6 +258,7 @@ impl FrpDeskApp {
             active_lang,
             lang_dirty: false,
             probes: HashMap::new(),
+            public_probes: HashMap::new(),
             binary_status,
             installed_frpcs,
             available_releases: Vec::new(),
@@ -554,20 +556,39 @@ impl FrpDeskApp {
         }
     }
 
-    fn probe_instance_once(&self, inst: &InstanceConfig) {
-        let waker = self.ui_waker.clone();
-        for p in inst.proxies.iter().filter(|p| p.enabled) {
-            let wake = waker.clone();
-            self.manager.probe_local_with_notify(
-                p.id.clone(),
-                p.local_ip.clone(),
-                p.local_port,
+    pub fn probe_proxy(&self, server_addr: &str, proxy: &ProxyConfig, waker: Option<Waker>) {
+        let wake_local = waker.clone();
+        self.manager.probe_endpoint_with_notify(
+            proxy.id.clone(),
+            proxy.local_ip.clone(),
+            proxy.local_port,
+            800,
+            move || {
+                if let Some(w) = wake_local {
+                    w.wake();
+                }
+            },
+        );
+        if let Some((pub_host, pub_port)) = public_probe_target(proxy, server_addr) {
+            let wake_pub = waker;
+            self.manager.probe_endpoint_with_notify(
+                format!("pub:{}", proxy.id),
+                pub_host,
+                pub_port,
+                1500,
                 move || {
-                    if let Some(w) = wake {
+                    if let Some(w) = wake_pub {
                         w.wake();
                     }
                 },
             );
+        }
+    }
+
+    fn probe_instance_once(&self, inst: &InstanceConfig) {
+        let waker = self.ui_waker.clone();
+        for p in inst.proxies.iter().filter(|p| p.enabled) {
+            self.probe_proxy(&inst.server_addr, p, waker.clone());
         }
     }
 
@@ -1136,7 +1157,12 @@ impl FrpDeskApp {
                     self.notify(if ok { Tone::Success } else { Tone::Warning }, message);
                 }
                 FrpEvent::ProbeFinished(res) => {
-                    self.probes.insert(res.proxy_id.clone(), res);
+                    if let Some(id) = res.proxy_id.strip_prefix("pub:") {
+                        let key = id.to_string();
+                        self.public_probes.insert(key, res);
+                    } else {
+                        self.probes.insert(res.proxy_id.clone(), res);
+                    }
                 }
                 FrpEvent::StateChanged {
                     instance_id,
@@ -1616,6 +1642,33 @@ impl App for FrpDeskApp {
             self.manager.stop_all();
         }
         true
+    }
+}
+
+fn public_probe_target(proxy: &ProxyConfig, server_addr: &str) -> Option<(String, u16)> {
+    match proxy.proxy_type {
+        ProxyType::Tcp => {
+            let host = server_addr.trim();
+            let port = proxy.remote_port?;
+            if host.is_empty() || port == 0 {
+                None
+            } else {
+                Some((host.to_string(), port))
+            }
+        }
+        ProxyType::Http => proxy
+            .custom_domains
+            .iter()
+            .map(|d| d.trim())
+            .find(|d| !d.is_empty())
+            .map(|d| (d.to_string(), 80)),
+        ProxyType::Https => proxy
+            .custom_domains
+            .iter()
+            .map(|d| d.trim())
+            .find(|d| !d.is_empty())
+            .map(|d| (d.to_string(), 443)),
+        ProxyType::Udp | ProxyType::Stcp | ProxyType::Xtcp | ProxyType::Sudp => None,
     }
 }
 
