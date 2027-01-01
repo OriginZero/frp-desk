@@ -14,7 +14,7 @@ pub fn appearance_from_mode(mode: ThemeMode) -> Appearance {
     }
 }
 
-/// FlClash-inspired soft Material 3 light & dark themes paired with user accent.
+/// Light and dark themes paired with the selected accent color.
 pub fn build_themes(accent: AccentPreset) -> (Theme, Theme) {
     let accent_color = rgb_to_color(accent.rgb());
 

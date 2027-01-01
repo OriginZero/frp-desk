@@ -7,7 +7,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
 
     ui.column().fill().children(|ui| {
-        // Filter bar (FlClash Proxies toolbar style)
+        // Search and filter toolbar
         ui.column()
             .w_fill()
             .px(22)
@@ -46,15 +46,33 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 continue;
                             }
                             for p in &inst.proxies {
-                                app.manager.probe_local(
+                                let waker = ui.waker();
+                                app.manager.probe_local_with_notify(
                                     p.id.clone(),
                                     p.local_ip.clone(),
                                     p.local_port,
+                                    move || waker.wake(),
                                 );
                                 count += 1;
                             }
                         }
                         app.notify(Tone::Neutral, format!("正在探测 {count} 个本地端口…"));
+                    }
+
+                    if !app.config.instances.is_empty()
+                        && ui
+                            .button("新建隧道")
+                            .primary()
+                            .small()
+                            .icon(IconName::Plus)
+                            .clicked()
+                    {
+                        let target_id = if !app.proxy_instance_filter.is_empty() {
+                            app.proxy_instance_filter.clone()
+                        } else {
+                            app.config.instances[0].id.clone()
+                        };
+                        app.open_new_proxy_sheet(target_id);
                     }
                 });
 
@@ -132,7 +150,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             ui.empty("没有匹配的隧道")
                                 .icon(IconName::Globe)
                                 .description(
-                                    "调整筛选条件，或点击右上角「新建隧道」添加代理规则。",
+                                    "调整筛选条件，或点击上方「新建隧道」添加代理规则。",
                                 );
                         });
                     return;
@@ -236,10 +254,12 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .icon(IconName::Wifi)
                                             .clicked()
                                         {
-                                            app.manager.probe_local(
+                                            let waker = ui.waker();
+                                            app.manager.probe_local_with_notify(
                                                 proxy.id.clone(),
                                                 proxy.local_ip.clone(),
                                                 proxy.local_port,
+                                                move || waker.wake(),
                                             );
                                         }
                                         if ui

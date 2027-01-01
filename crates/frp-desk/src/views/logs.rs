@@ -109,7 +109,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     .children(|ui| {
                         ui.empty("暂无日志")
                             .icon(IconName::Terminal)
-                            .description("启动 frpc 实例后，连接状态与实时输出将显示在这里。");
+                            .description("启动 FRPC 实例后，连接状态与实时输出将显示在这里。");
                     });
             } else {
                 ui.list(entries.len())

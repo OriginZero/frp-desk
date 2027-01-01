@@ -18,7 +18,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 settings_card(
                     ui,
                     "外观与主题",
-                    "参考 FlClash Material 3 视觉风格，由 CPUI 纯 CPU 实时渲染",
+                    "自定义界面主题模式与强调色",
                     |ui| {
                         ui.row()
                             .w_fill()
@@ -73,7 +73,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 settings_card(
                     ui,
                     "应用更新与 GitHub 加速",
-                    "应用更新与 frpc 内核下载共用同一套下载线路与加速代理",
+                    "应用更新与 FRPC 内核下载共用同一套下载线路与加速代理",
                     |ui| {
                         let mut trigger_check = false;
                         let mut trigger_download = None;
@@ -421,7 +421,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 // frpc kernel & GitHub Release version manager card
                 settings_card(
                     ui,
-                    "frpc 内核与版本管理",
+                    "FRPC 内核与版本管理",
                     "共用上方「下载线路」与「加速代理」配置，支持多版本下载与切换",
                     |ui| {
                         ui.row()
@@ -438,7 +438,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         });
                                     }
                                     None => {
-                                        ui.badge("未找到 frpc").warning().icon(IconName::Alert);
+                                        ui.badge("未找到 FRPC").warning().icon(IconName::Alert);
                                     }
                                 }
                             });
@@ -508,7 +508,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             };
                             ui.column().w_fill().gap(4).children(|ui| {
                                 ui.row().w_fill().justify_between().children(|ui| {
-                                    ui.text(format!("正在下载 frpc v{ver}…"))
+                                    ui.text(format!("正在下载 FRPC v{ver}…"))
                                         .text_size(12)
                                         .muted();
                                     let dl_mb = *downloaded as f64 / (1024.0 * 1024.0);
@@ -611,15 +611,15 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 .clicked()
                             {
                                 let dlg =
-                                    cpui::FileDialog::open_file().title("选择 frpc 可执行文件");
+                                    cpui::FileDialog::open_file().title("选择 FRPC 可执行文件");
                                 ui.show_file_dialog("pick-frpc-bin", dlg);
                             }
                             if ui.button("重检").ghost().icon(IconName::Refresh).clicked() {
                                 app.refresh_binary_status();
                                 if app.binary_status.is_some() {
-                                    app.notify(Tone::Success, "已检测到 frpc 可执行文件");
+                                    app.notify(Tone::Success, "已检测到 FRPC 可执行文件");
                                 } else {
-                                    app.notify(Tone::Warning, "仍未找到 frpc，请下载或指定路径");
+                                    app.notify(Tone::Warning, "仍未找到 FRPC，请下载或指定路径");
                                 }
                             }
                         });
@@ -653,7 +653,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 ui.column().gap(2).children(|ui| {
                                     ui.text("关闭主窗口时最小化到托盘").font_medium();
                                     ui.text(
-                                        "关闭窗口后保持 frpc 实例后台运行，右键托盘菜单可彻底退出",
+                                        "关闭窗口后保持 FRPC 实例后台运行，右键托盘菜单可彻底退出",
                                     )
                                     .text_size(12)
                                     .muted();
@@ -710,18 +710,16 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 settings_card(
                     ui,
                     "关于 FRPDesk",
-                    "功能参考 frpc-desktop · 交互参考 FlClash · UI 基于 CPUI",
+                    "轻量级跨平台 FRP 桌面客户端",
                     |ui| {
                         ui.row().w_fill().gap(10).items_center().children(|ui| {
                             ui.badge(format!("v{}", env!("CARGO_PKG_VERSION")))
                                 .primary();
-                            ui.badge("纯 CPU 渲染 · 无 GPU/WebView 依赖");
+                            ui.badge("跨平台原生客户端");
                         });
-                        ui.text(
-                            "支持的桌面平台：Windows 10+ / macOS 13+ / Linux (X11 & Wayland)。",
-                        )
-                        .text_size(12)
-                        .text_color(t.muted_foreground);
+                        ui.text("支持平台：Windows 10+、macOS 13+、Linux（X11 / Wayland）。")
+                            .text_size(12)
+                            .text_color(t.muted_foreground);
                     },
                 );
             });

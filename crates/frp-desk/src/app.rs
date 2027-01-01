@@ -123,6 +123,7 @@ pub struct FrpDeskApp {
     last_poll: Instant,
     last_icon_badge: IconBadge,
     last_running_count: usize,
+    ui_waker: Option<Waker>,
 
     // Desktop integration
     single: Option<SingleInstance>,
@@ -218,6 +219,7 @@ impl FrpDeskApp {
             last_poll: Instant::now(),
             last_icon_badge: IconBadge::Idle,
             last_running_count: 0,
+            ui_waker: None,
             single,
             tray: None,
             tray_tried: false,
@@ -346,7 +348,7 @@ impl FrpDeskApp {
         self.config.managed_frpc_version = version.to_string();
         self.save_config();
         self.refresh_binary_status();
-        self.notify(Tone::Success, format!("已切换 frpc 内核至 v{version}"));
+        self.notify(Tone::Success, format!("已切换 FRPC 内核至 v{version}"));
     }
 
     pub fn check_for_update(&mut self, waker: Waker, silent: bool) {
@@ -427,9 +429,26 @@ impl FrpDeskApp {
                     self.save_config();
                 }
                 self.refresh_binary_status();
-                self.notify(Tone::Neutral, format!("已移除 frpc v{version}"));
+                self.notify(Tone::Neutral, format!("已移除 FRPC v{version}"));
             }
             Err(e) => self.notify(Tone::Danger, e),
+        }
+    }
+
+    fn probe_instance_once(&self, inst: &InstanceConfig) {
+        let waker = self.ui_waker.clone();
+        for p in inst.proxies.iter().filter(|p| p.enabled) {
+            let wake = waker.clone();
+            self.manager.probe_local_with_notify(
+                p.id.clone(),
+                p.local_ip.clone(),
+                p.local_port,
+                move || {
+                    if let Some(w) = wake {
+                        w.wake();
+                    }
+                },
+            );
         }
     }
 
@@ -442,7 +461,10 @@ impl FrpDeskApp {
             &self.config.frpc_binary_path,
             &self.config.managed_frpc_version,
         ) {
-            Ok(()) => self.notify(Tone::Success, format!("已启动「{}」", inst.name)),
+            Ok(()) => {
+                self.probe_instance_once(&inst);
+                self.notify(Tone::Success, format!("已启动「{}」", inst.name));
+            }
             Err(e) => self.notify(Tone::Danger, e),
         }
     }
@@ -472,7 +494,10 @@ impl FrpDeskApp {
                     &self.config.frpc_binary_path,
                     &self.config.managed_frpc_version,
                 ) {
-                    Ok(()) => started += 1,
+                    Ok(()) => {
+                        self.probe_instance_once(inst);
+                        started += 1;
+                    }
                     Err(e) => last_err = Some(e),
                 }
             }
@@ -686,7 +711,7 @@ impl FrpDeskApp {
                             }
                             let count = list.len();
                             self.available_releases = list;
-                            self.notify(Tone::Success, format!("已获取 {count} 个可用 frpc 版本"));
+                            self.notify(Tone::Success, format!("已获取 {count} 个可用 FRPC 版本"));
                         }
                         Err(err) => {
                             self.release_error = Some(err.clone());
@@ -716,7 +741,7 @@ impl FrpDeskApp {
                                 "（无官方校验文件）"
                             };
                             let msg = format!(
-                                "已通过 {} 下载并启用 frpc v{version}{verify_note}",
+                                "已通过 {} 下载并启用 FRPC v{version}{verify_note}",
                                 outcome.source_label
                             );
                             self.manager.push_global(LogLevel::Info, msg.clone());
@@ -856,6 +881,7 @@ impl FrpDeskApp {
             .app_id(APP_ID)
             .size(1120, 740)
             .min_size(640, 500)
+            .centered()
             .integrated_title_bar(true)
             .icon(app_icon(self.last_icon_badge))
             .appearance(appearance_from_mode(self.config.theme_mode))
@@ -897,7 +923,7 @@ impl App for FrpDeskApp {
             self.config.frpc_binary_path = path.display().to_string();
             self.save_config();
             self.refresh_binary_status();
-            self.notify(Tone::Success, "已更新 frpc 路径");
+            self.notify(Tone::Success, "已更新 FRPC 路径");
         }
         if let Some(paths) = ui
             .file_dialog_result("export-logs")
@@ -916,7 +942,7 @@ impl App for FrpDeskApp {
         // Main responsive shell + active page.
         views::shell::render(ui, self);
 
-        // Slide-out right sheets (frpc-desktop style drawers).
+        // Slide-out right sheets for editors and per-instance logs.
         views::sheets::render(ui, self);
 
         // Confirm delete dialogs.
@@ -969,6 +995,9 @@ impl App for FrpDeskApp {
             return;
         }
 
+        if self.ui_waker.is_none() {
+            self.ui_waker = Some(app.waker());
+        }
         self.process_events();
         self.sync_tray(app.waker());
 

@@ -30,7 +30,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
     ui.scroll().fill().children(|ui| {
         ui.column().w_fill().p(22).gap(18).children(|ui| {
-            // Hero master control card (FlClash signature dashboard style)
+            // Master service control card
             ui.row()
                 .w_fill()
                 .p(20)
@@ -93,8 +93,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 }
                             });
                             let sub = match &app.binary_status {
-                                Some(path) => format!("frpc 内核：{path}"),
-                                None => "未检测到 frpc 可执行文件，请在「设置」中指定或加入 PATH"
+                                Some(path) => format!("FRPC 内核：{path}"),
+                                None => "未检测到 FRPC 可执行文件，请在「设置」中指定或加入 PATH"
                                     .to_string(),
                             };
                             ui.text(sub).text_size(12).muted().truncate();
@@ -128,7 +128,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     ui,
                     "运行实例",
                     format!("{running} / {total_inst}"),
-                    "frps 服务器节点",
+                    "FRPS 服务器节点",
                     if running > 0 {
                         Tone::Success
                     } else {
@@ -192,7 +192,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     .items_center()
                     .gap(10)
                     .children(|ui| {
-                        ui.empty("还没有 frpc 配置")
+                        ui.empty("还没有 FRPC 配置")
                             .icon(IconName::Server)
                             .description("创建一个服务器配置，或直接导入现有的 frpc.toml。");
                         if ui

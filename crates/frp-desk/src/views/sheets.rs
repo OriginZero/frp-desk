@@ -25,12 +25,11 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let (title, desc, width) = match &app.sheet {
         ActiveSheet::InstanceEditor { is_new, draft, .. } => (
             if *is_new {
-                "新建 frpc 实例".to_string()
+                "新建 FRPC 实例".to_string()
             } else {
                 format!("配置实例 · {}", draft.name)
             },
-            "配置 frps 服务器连接、传输协议与本地管理接口（参考 frpc-desktop 分页抽屉）"
-                .to_string(),
+            "配置 FRPS 服务器连接、传输协议与本地管理接口".to_string(),
             520,
         ),
         ActiveSheet::ProxyEditor { is_new, draft, .. } => (
@@ -86,7 +85,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 });
                                 ui.field("用户前缀（user）").children(|ui| {
                                     ui.text_input(&mut draft.user)
-                                        .placeholder("可选，多用户共享 frps 时使用")
+                                        .placeholder("可选，多用户共享 FRPS 时使用")
                                         .w_fill();
                                 });
                                 ui.switch(&mut draft.auto_start, "随应用启动时自动连接");
@@ -111,7 +110,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 if draft.auth_method == AuthMethod::Token {
                                     ui.field("鉴权 Token").children(|ui| {
                                         ui.text_input(&mut draft.auth_token)
-                                            .placeholder("与 frps 的 auth.token 保持一致")
+                                            .placeholder("与 FRPS 的 auth.token 保持一致")
                                             .w_fill();
                                     });
                                 }

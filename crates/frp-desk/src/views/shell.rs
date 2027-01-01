@@ -60,7 +60,7 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         .bg(t.surface)
         .border_r(1, t.border)
         .children(|ui| {
-            // Brand header (FlClash-like clean logo row, draggable for integrated title bar)
+            // Brand header (draggable for integrated title bar)
             ui.row()
                 .w_fill()
                 .px(8)
@@ -83,7 +83,7 @@ fn render_sidebar(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         });
                     ui.column().gap(1).children(|ui| {
                         ui.heading("FRPDesk").text_size(16).font_bold();
-                        ui.text("frpc 跨平台客户端").text_size(11).muted();
+                        ui.text("FRPC 跨平台客户端").text_size(11).muted();
                     });
                 });
 
@@ -181,7 +181,6 @@ fn render_topbar(ui: &mut Ui<'_>, app: &mut FrpDeskApp, compact: bool) {
     let t = ui.theme();
     let bar = ui.title_bar_insets();
     let (title, subtitle) = page_title(app.page);
-    let running = app.manager.running_count();
     let pad_x = if compact { 14.0 } else { 24.0 };
     let pad_l = if compact { pad_x + bar.left } else { pad_x };
     let pad_r = pad_x + bar.right;
@@ -208,75 +207,9 @@ fn render_topbar(ui: &mut Ui<'_>, app: &mut FrpDeskApp, compact: bool) {
                 }
             });
 
-            ui.row().gap(8).items_center().children(|ui| {
-                if app.binary_status.is_none() {
-                    ui.badge("未检测到 frpc").warning().icon(IconName::Alert);
-                }
-                match app.page {
-                    NavPage::Profiles => {
-                        if ui
-                            .button("导入 TOML")
-                            .outline()
-                            .icon(IconName::Upload)
-                            .small()
-                            .clicked()
-                        {
-                            let dlg = cpui::FileDialog::open_file()
-                                .title("导入 frpc.toml")
-                                .filter("TOML 配置", &["toml"]);
-                            ui.show_file_dialog("import-toml", dlg);
-                        }
-                        if ui
-                            .button("新建配置")
-                            .primary()
-                            .icon(IconName::Plus)
-                            .small()
-                            .clicked()
-                        {
-                            app.open_new_instance_sheet();
-                        }
-                    }
-                    NavPage::Proxies => {
-                        if !app.config.instances.is_empty()
-                            && ui
-                                .button("新建隧道")
-                                .primary()
-                                .icon(IconName::Plus)
-                                .small()
-                                .clicked()
-                        {
-                            let target_id = if !app.proxy_instance_filter.is_empty() {
-                                app.proxy_instance_filter.clone()
-                            } else {
-                                app.config.instances[0].id.clone()
-                            };
-                            app.open_new_proxy_sheet(target_id);
-                        }
-                    }
-                    NavPage::Dashboard => {
-                        if running > 0 {
-                            if ui
-                                .button("全部停止")
-                                .outline()
-                                .icon(IconName::Stop)
-                                .small()
-                                .clicked()
-                            {
-                                app.stop_all();
-                            }
-                        } else if ui
-                            .button("全部启动")
-                            .primary()
-                            .icon(IconName::Play)
-                            .small()
-                            .clicked()
-                        {
-                            app.start_all();
-                        }
-                    }
-                    _ => {}
-                }
-            });
+            if app.binary_status.is_none() {
+                ui.badge("未检测到 FRPC").warning().icon(IconName::Alert);
+            }
         });
 }
 
