@@ -1,0 +1,289 @@
+use cpui::{IconName, Tone, Ui};
+use frp_core::{ProcessState, ProxyType};
+
+use crate::app::FrpDeskApp;
+
+pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
+    let t = ui.theme();
+
+    ui.column().fill().children(|ui| {
+        // Filter bar (FlClash Proxies toolbar style)
+        ui.column()
+            .w_fill()
+            .px(22)
+            .py(14)
+            .gap(10)
+            .bg(t.surface)
+            .border_b(1, t.border)
+            .children(|ui| {
+                ui.row().w_fill().gap(10).items_center().children(|ui| {
+                    ui.text_input(&mut app.proxy_search)
+                        .placeholder("搜索隧道名称、端口、域名或备注…")
+                        .w(280);
+
+                    let mut inst_options: Vec<(String, String)> =
+                        vec![(String::new(), "全部实例".to_string())];
+                    for inst in &app.config.instances {
+                        inst_options.push((inst.id.clone(), inst.name.clone()));
+                    }
+                    ui.select(&mut app.proxy_instance_filter, &inst_options)
+                        .w(180);
+
+                    ui.spacer();
+
+                    if ui
+                        .button("探测全部本地端口")
+                        .outline()
+                        .small()
+                        .icon(IconName::Wifi)
+                        .clicked()
+                    {
+                        let mut count = 0usize;
+                        for inst in &app.config.instances {
+                            if !app.proxy_instance_filter.is_empty()
+                                && app.proxy_instance_filter != inst.id
+                            {
+                                continue;
+                            }
+                            for p in &inst.proxies {
+                                app.manager.probe_local(
+                                    p.id.clone(),
+                                    p.local_ip.clone(),
+                                    p.local_port,
+                                );
+                                count += 1;
+                            }
+                        }
+                        app.notify(Tone::Neutral, format!("正在探测 {count} 个本地端口…"));
+                    }
+                });
+
+                // Type filter pills
+                ui.flow().w_fill().gap(6).children(|ui| {
+                    let all_active = app.proxy_type_filter.is_none();
+                    let btn = ui.button("全部").small();
+                    if (if all_active {
+                        btn.primary()
+                    } else {
+                        btn.ghost()
+                    })
+                    .clicked()
+                    {
+                        app.proxy_type_filter = None;
+                    }
+                    for ptype in ProxyType::ALL {
+                        let active = app.proxy_type_filter == Some(ptype);
+                        let btn = ui.button(ptype.label()).small();
+                        if (if active { btn.primary() } else { btn.ghost() }).clicked() {
+                            app.proxy_type_filter = Some(ptype);
+                        }
+                    }
+                });
+            });
+
+        // Filtered proxy list
+        let query = app.proxy_search.trim().to_ascii_lowercase();
+        let mut items = Vec::new();
+        for inst in &app.config.instances {
+            if !app.proxy_instance_filter.is_empty() && app.proxy_instance_filter != inst.id {
+                continue;
+            }
+            for p in &inst.proxies {
+                if let Some(tf) = app.proxy_type_filter
+                    && p.proxy_type != tf
+                {
+                    continue;
+                }
+                if !query.is_empty() {
+                    let hay = format!(
+                        "{} {} {} {} {}",
+                        p.name,
+                        p.local_endpoint(),
+                        p.public_endpoint(&inst.server_addr),
+                        p.remark,
+                        inst.name
+                    )
+                    .to_ascii_lowercase();
+                    if !hay.contains(&query) {
+                        continue;
+                    }
+                }
+                items.push((
+                    inst.id.clone(),
+                    inst.name.clone(),
+                    inst.server_addr.clone(),
+                    p.clone(),
+                ));
+            }
+        }
+
+        ui.scroll().w_fill().h(cpui::Sizing::FILL).children(|ui| {
+            ui.column().w_fill().p(22).gap(12).children(|ui| {
+                if items.is_empty() {
+                    ui.column()
+                        .w_fill()
+                        .p(40)
+                        .rounded_lg()
+                        .bg_surface()
+                        .bordered()
+                        .items_center()
+                        .gap(10)
+                        .children(|ui| {
+                            ui.empty("没有匹配的隧道")
+                                .icon(IconName::Globe)
+                                .description(
+                                    "调整筛选条件，或点击右上角「新建隧道」添加代理规则。",
+                                );
+                        });
+                    return;
+                }
+
+                let mut toggle_change: Option<(String, String, bool)> = None;
+
+                ui.grid(320).w_fill().gap(12).children(|ui| {
+                    for (inst_id, inst_name, server_addr, proxy) in items {
+                        ui.key(&proxy.id, |ui| {
+                            let public_addr = proxy.public_endpoint(&server_addr);
+                            let local_addr = proxy.local_endpoint();
+                            let probe = app.probes.get(&proxy.id).cloned();
+                            let inst_running =
+                                app.manager.runtime(&inst_id).state == ProcessState::Running;
+                            let mut enabled = proxy.enabled;
+
+                            ui.column()
+                                .p(15)
+                                .gap(10)
+                                .rounded_lg()
+                                .bg_surface()
+                                .border(
+                                    1,
+                                    if enabled {
+                                        t.border
+                                    } else {
+                                        t.border.alpha(0.6)
+                                    },
+                                )
+                                .shadow_sm()
+                                .children(|ui| {
+                                    ui.row()
+                                        .w_fill()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(8)
+                                        .children(|ui| {
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                ui.badge(proxy.proxy_type.label()).primary();
+                                                ui.heading(&proxy.name)
+                                                    .text_size(14)
+                                                    .font_semibold()
+                                                    .truncate();
+                                            });
+                                            if ui.switch(&mut enabled, "").small().changed() {
+                                                toggle_change = Some((
+                                                    inst_id.clone(),
+                                                    proxy.id.clone(),
+                                                    enabled,
+                                                ));
+                                            }
+                                        });
+
+                                    ui.column().gap(3).children(|ui| {
+                                        ui.row().w_fill().justify_between().children(|ui| {
+                                            ui.text("公网").text_size(12).muted();
+                                            ui.text(&public_addr).text_size(12).mono().truncate();
+                                        });
+                                        ui.row().w_fill().justify_between().children(|ui| {
+                                            ui.text("本地").text_size(12).muted();
+                                            ui.text(&local_addr).text_size(12).mono().truncate();
+                                        });
+                                        ui.row().w_fill().justify_between().children(|ui| {
+                                            ui.text("所属实例").text_size(12).muted();
+                                            ui.row().gap(6).items_center().children(|ui| {
+                                                ui.text(&inst_name).text_size(12).muted();
+                                                if inst_running && enabled {
+                                                    ui.badge("运行").success();
+                                                }
+                                            });
+                                        });
+                                    });
+
+                                    if !proxy.remark.is_empty() {
+                                        ui.text(&proxy.remark).text_size(11).muted().truncate();
+                                    }
+
+                                    ui.row().w_fill().gap(6).items_center().children(|ui| {
+                                        match probe {
+                                            Some(res) if res.ok => {
+                                                ui.badge(format!(
+                                                    "{} ms",
+                                                    res.latency_ms.unwrap_or(1)
+                                                ))
+                                                .success();
+                                            }
+                                            Some(_) => {
+                                                ui.badge("不可达").danger();
+                                            }
+                                            None => {}
+                                        }
+
+                                        ui.spacer();
+
+                                        ui.copy_button(&public_addr).small();
+                                        if ui
+                                            .button("探测")
+                                            .ghost()
+                                            .small()
+                                            .icon(IconName::Wifi)
+                                            .clicked()
+                                        {
+                                            app.manager.probe_local(
+                                                proxy.id.clone(),
+                                                proxy.local_ip.clone(),
+                                                proxy.local_port,
+                                            );
+                                        }
+                                        if ui
+                                            .button("编辑")
+                                            .ghost()
+                                            .small()
+                                            .icon(IconName::Edit)
+                                            .icon_only()
+                                            .clicked()
+                                        {
+                                            app.open_edit_proxy_sheet(&inst_id, &proxy.id);
+                                        }
+                                        if ui
+                                            .button("删除")
+                                            .ghost()
+                                            .small()
+                                            .icon(IconName::Trash)
+                                            .icon_only()
+                                            .clicked()
+                                        {
+                                            app.pending_delete_proxy = Some((
+                                                inst_id.clone(),
+                                                proxy.id.clone(),
+                                                proxy.name.clone(),
+                                            ));
+                                        }
+                                    });
+                                });
+                        });
+                    }
+                });
+
+                if let Some((inst_id, proxy_id, enabled)) = toggle_change {
+                    if let Some(inst) = app.config.instances.iter_mut().find(|i| i.id == inst_id)
+                        && let Some(p) = inst.proxies.iter_mut().find(|p| p.id == proxy_id)
+                    {
+                        p.enabled = enabled;
+                    }
+                    app.save_config();
+                    if app.manager.runtime(&inst_id).state == ProcessState::Running {
+                        app.reload_instance_by_id(&inst_id);
+                    }
+                }
+            });
+        });
+    });
+}

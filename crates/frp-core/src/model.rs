@@ -1,0 +1,449 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "跟随系统",
+            Self::Light => "浅色",
+            Self::Dark => "深色",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AccentPreset {
+    #[default]
+    Indigo,
+    Sky,
+    Emerald,
+    Violet,
+    Coral,
+}
+
+impl AccentPreset {
+    pub const ALL: [AccentPreset; 5] = [
+        Self::Indigo,
+        Self::Sky,
+        Self::Emerald,
+        Self::Violet,
+        Self::Coral,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Indigo => "靛青",
+            Self::Sky => "天空蓝",
+            Self::Emerald => "翠绿",
+            Self::Violet => "紫罗兰",
+            Self::Coral => "珊瑚橙",
+        }
+    }
+
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            Self::Indigo => (79, 70, 229),
+            Self::Sky => (2, 132, 199),
+            Self::Emerald => (5, 150, 105),
+            Self::Violet => (124, 58, 237),
+            Self::Coral => (234, 88, 12),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthMethod {
+    None,
+    #[default]
+    Token,
+}
+
+impl AuthMethod {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "无鉴权",
+            Self::Token => "Token",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TransportProtocol {
+    #[default]
+    Tcp,
+    Kcp,
+    Quic,
+    Websocket,
+    Wss,
+}
+
+impl TransportProtocol {
+    pub const ALL: [TransportProtocol; 5] =
+        [Self::Tcp, Self::Kcp, Self::Quic, Self::Websocket, Self::Wss];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Kcp => "kcp",
+            Self::Quic => "quic",
+            Self::Websocket => "websocket",
+            Self::Wss => "wss",
+        }
+    }
+
+    pub fn from_lossy(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "kcp" => Self::Kcp,
+            "quic" => Self::Quic,
+            "websocket" | "ws" => Self::Websocket,
+            "wss" => Self::Wss,
+            _ => Self::Tcp,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyType {
+    #[default]
+    Tcp,
+    Udp,
+    Http,
+    Https,
+    Stcp,
+    Xtcp,
+    Sudp,
+}
+
+impl ProxyType {
+    pub const ALL: [ProxyType; 7] = [
+        Self::Tcp,
+        Self::Udp,
+        Self::Http,
+        Self::Https,
+        Self::Stcp,
+        Self::Xtcp,
+        Self::Sudp,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+            Self::Http => "http",
+            Self::Https => "https",
+            Self::Stcp => "stcp",
+            Self::Xtcp => "xtcp",
+            Self::Sudp => "sudp",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tcp => "TCP",
+            Self::Udp => "UDP",
+            Self::Http => "HTTP",
+            Self::Https => "HTTPS",
+            Self::Stcp => "STCP",
+            Self::Xtcp => "XTCP",
+            Self::Sudp => "SUDP",
+        }
+    }
+
+    pub fn from_lossy(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "udp" => Self::Udp,
+            "http" => Self::Http,
+            "https" => Self::Https,
+            "stcp" => Self::Stcp,
+            "xtcp" => Self::Xtcp,
+            "sudp" => Self::Sudp,
+            _ => Self::Tcp,
+        }
+    }
+
+    pub fn uses_remote_port(self) -> bool {
+        matches!(self, Self::Tcp | Self::Udp)
+    }
+
+    pub fn uses_domains(self) -> bool {
+        matches!(self, Self::Http | Self::Https)
+    }
+
+    pub fn uses_secret_key(self) -> bool {
+        matches!(self, Self::Stcp | Self::Xtcp | Self::Sudp)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransportConfig {
+    pub protocol: TransportProtocol,
+    pub tls_enable: bool,
+    pub tcp_mux: bool,
+    pub heartbeat_interval: u32,
+}
+
+impl Default for TransportConfig {
+    fn default() -> Self {
+        Self {
+            protocol: TransportProtocol::Tcp,
+            tls_enable: true,
+            tcp_mux: true,
+            heartbeat_interval: 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebServerConfig {
+    pub enabled: bool,
+    pub addr: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+}
+
+impl WebServerConfig {
+    pub fn with_port(port: u16) -> Self {
+        let secret = Uuid::new_v4().simple().to_string();
+        Self {
+            enabled: true,
+            addr: "127.0.0.1".to_string(),
+            port,
+            user: "frpdesk".to_string(),
+            password: secret[..12].to_string(),
+        }
+    }
+}
+
+impl Default for WebServerConfig {
+    fn default() -> Self {
+        Self::with_port(7400)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogConfig {
+    pub level: String,
+    pub max_days: u32,
+}
+
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            level: "info".to_string(),
+            max_days: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub proxy_type: ProxyType,
+    pub local_ip: String,
+    pub local_port: u16,
+    pub remote_port: Option<u16>,
+    pub custom_domains: Vec<String>,
+    pub subdomain: String,
+    pub secret_key: String,
+    pub use_encryption: bool,
+    pub use_compression: bool,
+    pub remark: String,
+}
+
+impl ProxyConfig {
+    pub fn new(name: impl Into<String>, proxy_type: ProxyType, local_port: u16) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            name: name.into(),
+            enabled: true,
+            proxy_type,
+            local_ip: "127.0.0.1".to_string(),
+            local_port,
+            remote_port: if proxy_type.uses_remote_port() {
+                Some(local_port.saturating_add(10000))
+            } else {
+                None
+            },
+            custom_domains: Vec::new(),
+            subdomain: String::new(),
+            secret_key: String::new(),
+            use_encryption: false,
+            use_compression: false,
+            remark: String::new(),
+        }
+    }
+
+    /// Human-readable public endpoint for quick copy & display.
+    pub fn public_endpoint(&self, server_addr: &str) -> String {
+        match self.proxy_type {
+            ProxyType::Tcp | ProxyType::Udp => match self.remote_port {
+                Some(port) => format!("{server_addr}:{port}"),
+                None => format!("{server_addr}:(自动)"),
+            },
+            ProxyType::Http => {
+                if let Some(d) = self.custom_domains.first() {
+                    format!("http://{d}")
+                } else if !self.subdomain.is_empty() {
+                    format!("http://{}.{}", self.subdomain, server_addr)
+                } else {
+                    format!("http://{server_addr}")
+                }
+            }
+            ProxyType::Https => {
+                if let Some(d) = self.custom_domains.first() {
+                    format!("https://{d}")
+                } else if !self.subdomain.is_empty() {
+                    format!("https://{}.{}", self.subdomain, server_addr)
+                } else {
+                    format!("https://{server_addr}")
+                }
+            }
+            ProxyType::Stcp | ProxyType::Xtcp | ProxyType::Sudp => {
+                format!("{}://{}", self.proxy_type.as_str(), self.name)
+            }
+        }
+    }
+
+    pub fn local_endpoint(&self) -> String {
+        format!("{}:{}", self.local_ip, self.local_port)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstanceConfig {
+    pub id: String,
+    pub name: String,
+    pub remark: String,
+    pub auto_start: bool,
+    pub auto_reconnect: bool,
+    pub server_addr: String,
+    pub server_port: u16,
+    pub auth_method: AuthMethod,
+    pub auth_token: String,
+    pub user: String,
+    pub transport: TransportConfig,
+    pub web_server: WebServerConfig,
+    pub log: LogConfig,
+    pub proxies: Vec<ProxyConfig>,
+}
+
+impl InstanceConfig {
+    pub fn new(
+        name: impl Into<String>,
+        server_addr: impl Into<String>,
+        port: u16,
+        admin_port: u16,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            name: name.into(),
+            remark: String::new(),
+            auto_start: false,
+            auto_reconnect: true,
+            server_addr: server_addr.into(),
+            server_port: port,
+            auth_method: AuthMethod::Token,
+            auth_token: String::new(),
+            user: String::new(),
+            transport: TransportConfig::default(),
+            web_server: WebServerConfig::with_port(admin_port),
+            log: LogConfig::default(),
+            proxies: Vec::new(),
+        }
+    }
+
+    pub fn enabled_proxy_count(&self) -> usize {
+        self.proxies.iter().filter(|p| p.enabled).count()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub version: u32,
+    pub theme_mode: ThemeMode,
+    pub accent: AccentPreset,
+    pub close_to_tray: bool,
+    pub launch_at_login: bool,
+    pub frpc_binary_path: String,
+    #[serde(default)]
+    pub managed_frpc_version: String,
+    pub instances: Vec<InstanceConfig>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            theme_mode: ThemeMode::System,
+            accent: AccentPreset::Indigo,
+            close_to_tray: true,
+            launch_at_login: false,
+            frpc_binary_path: String::new(),
+            managed_frpc_version: String::new(),
+            instances: vec![sample_demo_instance()],
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn next_admin_port(&self) -> u16 {
+        let mut port = 7400u16;
+        while self.instances.iter().any(|i| i.web_server.port == port) {
+            port = port.saturating_add(1);
+        }
+        port
+    }
+
+    pub fn total_proxies(&self) -> usize {
+        self.instances.iter().map(|i| i.proxies.len()).sum()
+    }
+
+    pub fn total_enabled_proxies(&self) -> usize {
+        self.instances
+            .iter()
+            .map(InstanceConfig::enabled_proxy_count)
+            .sum()
+    }
+}
+
+fn sample_demo_instance() -> InstanceConfig {
+    let mut inst = InstanceConfig::new("家庭 NAS 节点", "frp.example.com", 7000, 7400);
+    inst.remark = "示例配置：请填写你的 frps 地址与 Token".to_string();
+    inst.auth_token = "change_me_token".to_string();
+
+    let mut ssh = ProxyConfig::new("ssh-home", ProxyType::Tcp, 22);
+    ssh.remote_port = Some(6022);
+    ssh.remark = "SSH 远程终端".to_string();
+
+    let mut web = ProxyConfig::new("nas-panel", ProxyType::Https, 5001);
+    web.custom_domains = vec!["nas.example.com".to_string()];
+    web.remark = "NAS 管理面板".to_string();
+
+    let mut rd = ProxyConfig::new("rustdesk-hbbs", ProxyType::Tcp, 21116);
+    rd.remote_port = Some(21116);
+    rd.remark = "远程桌面中继".to_string();
+
+    let mut private_db = ProxyConfig::new("postgres-private", ProxyType::Stcp, 5432);
+    private_db.secret_key = "db_secret_key".to_string();
+    private_db.enabled = false;
+    private_db.remark = "安全隧道示例（STCP）".to_string();
+
+    inst.proxies = vec![ssh, web, rd, private_db];
+    inst
+}

@@ -1,0 +1,11 @@
+[package]
+name = "frp-desk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cpui.workspace = true
+cpui-desktop.workspace = true
+cpui-icons.workspace = true
+frp-core = { path = "../frp-core" }

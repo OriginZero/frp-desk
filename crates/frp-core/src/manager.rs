@@ -1,0 +1,817 @@
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::model::{InstanceConfig, WebServerConfig};
+use crate::release::{self, FrpRelease};
+use crate::storage::ConfigStore;
+
+const MAX_LOG_LINES: usize = 2000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessState {
+    Stopped,
+    Starting,
+    Running,
+    Error,
+}
+
+impl ProcessState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stopped => "已停止",
+            Self::Starting => "启动中",
+            Self::Running => "运行中",
+            Self::Error => "异常",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+impl LogLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Info => "INFO",
+            Self::Warn => "WARN",
+            Self::Error => "ERROR",
+        }
+    }
+
+    pub fn parse_line(line: &str) -> Self {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("[e]")
+            || lower.contains("error")
+            || lower.contains("failed")
+            || lower.contains("refused")
+            || lower.contains("timeout")
+            || lower.contains("login to server failed")
+            || lower.contains("异常")
+            || lower.contains("失败")
+        {
+            Self::Error
+        } else if lower.contains("[w]") || lower.contains("warn") || lower.contains("警告") {
+            Self::Warn
+        } else {
+            Self::Info
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LogEntry {
+    pub timestamp: String,
+    pub level: LogLevel,
+    pub instance_id: String,
+    pub instance_name: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProxyRuntimeStatus {
+    pub name: String,
+    pub status: String,
+    pub remote_addr: String,
+    pub err: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstanceRuntime {
+    pub state: ProcessState,
+    pub pid: Option<u32>,
+    pub has_connection_error: bool,
+    pub last_error: Option<String>,
+    pub started_at: Option<u64>,
+    pub proxies: Vec<ProxyRuntimeStatus>,
+}
+
+impl Default for InstanceRuntime {
+    fn default() -> Self {
+        Self {
+            state: ProcessState::Stopped,
+            pid: None,
+            has_connection_error: false,
+            last_error: None,
+            started_at: None,
+            proxies: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProbeResult {
+    pub proxy_id: String,
+    pub ok: bool,
+    pub latency_ms: Option<u64>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum FrpEvent {
+    StateChanged {
+        instance_id: String,
+        state: ProcessState,
+        pid: Option<u32>,
+        error: Option<String>,
+    },
+    Log(LogEntry),
+    StatusUpdated {
+        instance_id: String,
+        proxies: Vec<ProxyRuntimeStatus>,
+    },
+    ReloadFinished {
+        instance_id: String,
+        ok: bool,
+        message: String,
+    },
+    ProbeFinished(ProbeResult),
+    ReleasesFetched(Result<Vec<FrpRelease>, String>),
+    DownloadProgress {
+        version: String,
+        downloaded: u64,
+        total: u64,
+    },
+    DownloadFinished {
+        version: String,
+        result: Result<PathBuf, String>,
+    },
+}
+
+pub struct FrpManager {
+    store: ConfigStore,
+    tx: Sender<FrpEvent>,
+    rx: Receiver<FrpEvent>,
+    children: Arc<Mutex<HashMap<String, Child>>>,
+    runtimes: HashMap<String, InstanceRuntime>,
+    logs: HashMap<String, VecDeque<LogEntry>>,
+    global_logs: VecDeque<LogEntry>,
+}
+
+impl FrpManager {
+    pub fn new(store: ConfigStore) -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            store,
+            tx,
+            rx,
+            children: Arc::new(Mutex::new(HashMap::new())),
+            runtimes: HashMap::new(),
+            logs: HashMap::new(),
+            global_logs: VecDeque::new(),
+        }
+    }
+
+    pub fn runtime(&self, instance_id: &str) -> InstanceRuntime {
+        self.runtimes.get(instance_id).cloned().unwrap_or_default()
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.runtimes
+            .values()
+            .filter(|r| matches!(r.state, ProcessState::Running | ProcessState::Starting))
+            .count()
+    }
+
+    pub fn error_count(&self) -> usize {
+        self.runtimes
+            .values()
+            .filter(|r| r.state == ProcessState::Error || r.has_connection_error)
+            .count()
+    }
+
+    pub fn logs_for(&self, instance_id: Option<&str>) -> Vec<LogEntry> {
+        match instance_id {
+            Some(id) => self
+                .logs
+                .get(id)
+                .map(|q| q.iter().cloned().collect())
+                .unwrap_or_default(),
+            None => self.global_logs.iter().cloned().collect(),
+        }
+    }
+
+    pub fn clear_logs(&mut self, instance_id: Option<&str>) {
+        match instance_id {
+            Some(id) => {
+                if let Some(q) = self.logs.get_mut(id) {
+                    q.clear();
+                }
+            }
+            None => self.global_logs.clear(),
+        }
+    }
+
+    pub fn push_global(&mut self, level: LogLevel, message: impl Into<String>) {
+        let entry = LogEntry {
+            timestamp: now_hms(),
+            level,
+            instance_id: String::new(),
+            instance_name: "主程序".to_string(),
+            message: message.into(),
+        };
+        push_ring(&mut self.global_logs, entry);
+    }
+
+    /// Resolve the `frpc` binary with priority:
+    /// 1. User-specified custom path (`configured`)
+    /// 2. Active managed version (`managed_version`) under `<config_dir>/bin/`
+    /// 3. Latest installed managed version under `<config_dir>/bin/`
+    /// 4. System `PATH` or current executable directory
+    pub fn resolve_binary_with_store(
+        configured: &str,
+        managed_version: &str,
+        store: &ConfigStore,
+    ) -> Option<PathBuf> {
+        let trimmed = configured.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            return if p.is_file() { Some(p) } else { None };
+        }
+
+        let mv = managed_version.trim();
+        if !mv.is_empty() {
+            let candidate = store.managed_binary_path(mv);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+
+        if let Some(first) = release::list_installed(store).into_iter().next() {
+            return Some(first.path);
+        }
+
+        Self::resolve_binary("")
+    }
+
+    /// Resolve the `frpc` binary path from user override or system `PATH`.
+    pub fn resolve_binary(configured: &str) -> Option<PathBuf> {
+        let trimmed = configured.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+            return None;
+        }
+
+        #[cfg(target_os = "windows")]
+        let names = ["frpc.exe", "frpc"];
+        #[cfg(not(target_os = "windows"))]
+        let names = ["frpc"];
+
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                for name in names {
+                    let candidate = dir.join(name);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Fetch recent `fatedier/frp` GitHub Releases on a background thread.
+    pub fn fetch_frpc_releases(&self) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let res = release::fetch_releases();
+            let _ = tx.send(FrpEvent::ReleasesFetched(res));
+        });
+    }
+
+    /// Download and install a `fatedier/frp` release binary on a background thread.
+    pub fn download_frpc_release(&self, rel: FrpRelease) {
+        let tx = self.tx.clone();
+        let store = self.store.clone();
+        let version = rel.version.clone();
+        thread::spawn(move || {
+            let tx_prog = tx.clone();
+            let ver_prog = version.clone();
+            let result = release::download_and_install(&store, &rel, move |downloaded, total| {
+                let _ = tx_prog.send(FrpEvent::DownloadProgress {
+                    version: ver_prog.clone(),
+                    downloaded,
+                    total,
+                });
+            });
+            let _ = tx.send(FrpEvent::DownloadFinished { version, result });
+        });
+    }
+
+    pub fn start_instance(
+        &mut self,
+        inst: &InstanceConfig,
+        configured_bin: &str,
+        managed_version: &str,
+    ) -> Result<(), String> {
+        if self.runtime(&inst.id).state == ProcessState::Running {
+            return Ok(());
+        }
+
+        let Some(binary) =
+            Self::resolve_binary_with_store(configured_bin, managed_version, &self.store)
+        else {
+            let msg = "未找到 frpc 可执行文件，请在「设置」中自动下载或指定路径".to_string();
+            let rt = self.runtimes.entry(inst.id.clone()).or_default();
+            rt.state = ProcessState::Error;
+            rt.last_error = Some(msg.clone());
+            rt.has_connection_error = true;
+            self.push_global(LogLevel::Error, format!("[{}] {}", inst.name, msg));
+            return Err(msg);
+        };
+
+        let toml_path = self.store.write_instance_toml(inst)?;
+        let mut cmd = build_frpc_command(&binary, &toml_path);
+
+        let mut child = cmd.spawn().map_err(|e| {
+            let msg = format!("启动 frpc 失败: {e}");
+            let rt = self.runtimes.entry(inst.id.clone()).or_default();
+            rt.state = ProcessState::Error;
+            rt.last_error = Some(msg.clone());
+            self.push_global(LogLevel::Error, format!("[{}] {}", inst.name, msg));
+            msg
+        })?;
+
+        let pid = child.id();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+
+        {
+            let mut guard = self.children.lock().unwrap();
+            guard.insert(inst.id.clone(), child);
+        }
+
+        let rt = self.runtimes.entry(inst.id.clone()).or_default();
+        rt.state = ProcessState::Running;
+        rt.pid = Some(pid);
+        rt.has_connection_error = false;
+        rt.last_error = None;
+        rt.started_at = Some(now_unix_secs());
+
+        self.push_global(
+            LogLevel::Info,
+            format!(
+                "[{}] 已启动 (PID {pid}) -> {}:{}",
+                inst.name, inst.server_addr, inst.server_port
+            ),
+        );
+
+        let id = inst.id.clone();
+        let name = inst.name.clone();
+        if let Some(out) = stdout {
+            spawn_log_reader(out, id.clone(), name.clone(), self.tx.clone(), false);
+        }
+        if let Some(err) = stderr {
+            spawn_log_reader(err, id.clone(), name.clone(), self.tx.clone(), true);
+        }
+
+        // Background waiter detects unexpected process exits.
+        let children = Arc::clone(&self.children);
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_millis(400));
+                let exited = {
+                    let mut guard = children.lock().unwrap();
+                    match guard.get_mut(&id) {
+                        Some(ch) => match ch.try_wait() {
+                            Ok(Some(status)) => {
+                                guard.remove(&id);
+                                Some(status)
+                            }
+                            Ok(None) => None,
+                            Err(_) => {
+                                guard.remove(&id);
+                                None
+                            }
+                        },
+                        None => break,
+                    }
+                };
+                if let Some(status) = exited {
+                    let (state, error) = if status.success() {
+                        (ProcessState::Stopped, None)
+                    } else {
+                        (
+                            ProcessState::Error,
+                            Some(format!("进程异常退出 ({status})")),
+                        )
+                    };
+                    let _ = tx.send(FrpEvent::StateChanged {
+                        instance_id: id,
+                        state,
+                        pid: None,
+                        error,
+                    });
+                    break;
+                }
+            }
+        });
+
+        Ok(())
+    }
+
+    pub fn stop_instance(&mut self, instance_id: &str, instance_name: &str) {
+        let child = {
+            let mut guard = self.children.lock().unwrap();
+            guard.remove(instance_id)
+        };
+        if let Some(mut ch) = child {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            self.push_global(LogLevel::Info, format!("[{instance_name}] 已停止"));
+        }
+        let rt = self.runtimes.entry(instance_id.to_string()).or_default();
+        rt.state = ProcessState::Stopped;
+        rt.pid = None;
+        rt.proxies.clear();
+    }
+
+    pub fn stop_all(&mut self) {
+        let children: Vec<(String, Child)> = {
+            let mut guard = self.children.lock().unwrap();
+            guard.drain().collect()
+        };
+        for (id, mut ch) in children {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            let rt = self.runtimes.entry(id).or_default();
+            rt.state = ProcessState::Stopped;
+            rt.pid = None;
+            rt.proxies.clear();
+        }
+    }
+
+    /// Write latest `frpc.toml` and trigger `PUT /api/reload` asynchronously.
+    pub fn reload_instance(&mut self, inst: &InstanceConfig) {
+        if let Err(e) = self.store.write_instance_toml(inst) {
+            let _ = self.tx.send(FrpEvent::ReloadFinished {
+                instance_id: inst.id.clone(),
+                ok: false,
+                message: e,
+            });
+            return;
+        }
+        if !inst.web_server.enabled {
+            let _ = self.tx.send(FrpEvent::ReloadFinished {
+                instance_id: inst.id.clone(),
+                ok: false,
+                message: "未启用 webServer 管理接口，请重启实例生效".to_string(),
+            });
+            return;
+        }
+
+        let id = inst.id.clone();
+        let ws = inst.web_server.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let res = local_http_request(&ws, "GET", "/api/reload");
+            let (ok, message) = match res {
+                Ok((code, _)) if (200..300).contains(&code) => (true, "配置热重载成功".to_string()),
+                Ok((code, body)) => (false, format!("热重载失败 (HTTP {code}): {}", body.trim())),
+                Err(_) => match local_http_request(&ws, "PUT", "/api/reload") {
+                    Ok((code, _)) if (200..300).contains(&code) => {
+                        (true, "配置热重载成功".to_string())
+                    }
+                    Ok((code, body)) => {
+                        (false, format!("热重载失败 (HTTP {code}): {}", body.trim()))
+                    }
+                    Err(e) => (false, format!("连接管理接口失败: {e}")),
+                },
+            };
+            let _ = tx.send(FrpEvent::ReloadFinished {
+                instance_id: id,
+                ok,
+                message,
+            });
+        });
+    }
+
+    /// Poll `GET /api/status` on a running instance without blocking the UI.
+    pub fn refresh_status(&self, inst: &InstanceConfig) {
+        if !inst.web_server.enabled || self.runtime(&inst.id).state != ProcessState::Running {
+            return;
+        }
+        let id = inst.id.clone();
+        let ws = inst.web_server.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if let Ok((code, body)) = local_http_request(&ws, "GET", "/api/status")
+                && (200..300).contains(&code)
+            {
+                let proxies = parse_status_json(&body);
+                let _ = tx.send(FrpEvent::StatusUpdated {
+                    instance_id: id,
+                    proxies,
+                });
+            }
+        });
+    }
+
+    /// Probe a local TCP service endpoint (similar to FlClash latency ping).
+    pub fn probe_local(&self, proxy_id: String, host: String, port: u16) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let start = Instant::now();
+            let addr_str = format!("{host}:{port}");
+            let result = match addr_str.to_socket_addrs() {
+                Ok(mut addrs) => match addrs.next() {
+                    Some(addr) => TcpStream::connect_timeout(&addr, Duration::from_millis(800)),
+                    None => Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "无法解析地址",
+                    )),
+                },
+                Err(e) => Err(e),
+            };
+            let elapsed = start.elapsed().as_millis() as u64;
+            let event = match result {
+                Ok(_) => FrpEvent::ProbeFinished(ProbeResult {
+                    proxy_id,
+                    ok: true,
+                    latency_ms: Some(elapsed.max(1)),
+                    detail: "本地端口可达".to_string(),
+                }),
+                Err(e) => FrpEvent::ProbeFinished(ProbeResult {
+                    proxy_id,
+                    ok: false,
+                    latency_ms: None,
+                    detail: format!("不可达: {e}"),
+                }),
+            };
+            let _ = tx.send(event);
+        });
+    }
+
+    /// Drain background events; returns all events processed this frame.
+    pub fn drain_events(&mut self) -> Vec<FrpEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.rx.try_recv() {
+            match &ev {
+                FrpEvent::StateChanged {
+                    instance_id,
+                    state,
+                    pid,
+                    error,
+                } => {
+                    let rt = self.runtimes.entry(instance_id.clone()).or_default();
+                    rt.state = *state;
+                    rt.pid = *pid;
+                    if let Some(err) = error {
+                        rt.last_error = Some(err.clone());
+                        rt.has_connection_error = true;
+                    }
+                    if *state == ProcessState::Stopped {
+                        rt.proxies.clear();
+                    }
+                }
+                FrpEvent::Log(entry) => {
+                    let buf = self.logs.entry(entry.instance_id.clone()).or_default();
+                    push_ring(buf, entry.clone());
+                    push_ring(&mut self.global_logs, entry.clone());
+                    if entry.level == LogLevel::Error {
+                        let rt = self.runtimes.entry(entry.instance_id.clone()).or_default();
+                        rt.has_connection_error = true;
+                        rt.last_error = Some(entry.message.clone());
+                    }
+                }
+                FrpEvent::StatusUpdated {
+                    instance_id,
+                    proxies,
+                } => {
+                    let rt = self.runtimes.entry(instance_id.clone()).or_default();
+                    rt.has_connection_error = proxies.iter().any(|p| !p.err.is_empty());
+                    rt.proxies = proxies.clone();
+                }
+                FrpEvent::ReloadFinished { ok, message, .. } => {
+                    self.push_global(
+                        if *ok { LogLevel::Info } else { LogLevel::Warn },
+                        message.clone(),
+                    );
+                }
+                FrpEvent::ProbeFinished(_)
+                | FrpEvent::ReleasesFetched(_)
+                | FrpEvent::DownloadProgress { .. }
+                | FrpEvent::DownloadFinished { .. } => {}
+            }
+            out.push(ev);
+        }
+        out
+    }
+}
+
+impl Drop for FrpManager {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}
+
+fn build_frpc_command(binary: &Path, config_path: &Path) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.arg("-c")
+        .arg(config_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    cmd
+}
+
+fn spawn_log_reader<R: Read + Send + 'static>(
+    reader: R,
+    instance_id: String,
+    instance_name: String,
+    tx: Sender<FrpEvent>,
+    is_stderr: bool,
+) {
+    thread::spawn(move || {
+        let buf = BufReader::new(reader);
+        for line in buf.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let level = if is_stderr && LogLevel::parse_line(trimmed) == LogLevel::Info {
+                LogLevel::Warn
+            } else {
+                LogLevel::parse_line(trimmed)
+            };
+            let _ = tx.send(FrpEvent::Log(LogEntry {
+                timestamp: now_hms(),
+                level,
+                instance_id: instance_id.clone(),
+                instance_name: instance_name.clone(),
+                message: trimmed.to_string(),
+            }));
+        }
+    });
+}
+
+fn push_ring(buf: &mut VecDeque<LogEntry>, entry: LogEntry) {
+    if buf.len() >= MAX_LOG_LINES {
+        buf.pop_front();
+    }
+    buf.push_back(entry);
+}
+
+fn local_http_request(
+    ws: &WebServerConfig,
+    method: &str,
+    path: &str,
+) -> Result<(u16, String), String> {
+    let addr = format!("{}:{}", ws.addr, ws.port);
+    let sock_addr = addr
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or_else(|| "无效的管理地址".to_string())?;
+    let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(2))
+        .map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+
+    let auth_header = if !ws.user.is_empty() {
+        let encoded = base64_encode(format!("{}:{}", ws.user, ws.password).as_bytes());
+        format!("Authorization: Basic {encoded}\r\n")
+    } else {
+        String::new()
+    };
+
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{auth_header}Connection: close\r\nContent-Length: 0\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    let mut resp = String::new();
+    stream
+        .read_to_string(&mut resp)
+        .map_err(|e| e.to_string())?;
+
+    let (head, body) = resp.split_once("\r\n\r\n").unwrap_or((resp.as_str(), ""));
+    let code = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .unwrap_or(500);
+    Ok((code, body.to_string()))
+}
+
+fn parse_status_json(body: &str) -> Vec<ProxyRuntimeStatus> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let Some(map) = val.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (_group, items) in map {
+        if let Some(arr) = items.as_array() {
+            for item in arr {
+                let name = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let status = item
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let remote_addr = item
+                    .get("remote_addr")
+                    .or_else(|| item.get("remoteAddr"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let err = item
+                    .get("err")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if !name.is_empty() {
+                    out.push(ProxyRuntimeStatus {
+                        name,
+                        status,
+                        remote_addr,
+                        err,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn now_hms() -> String {
+    let secs = now_unix_secs() % 86_400;
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
