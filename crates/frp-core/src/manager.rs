@@ -834,6 +834,24 @@ fn build_frpc_command(binary: &Path, config_path: &Path) -> Command {
     cmd
 }
 
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out.trim().to_string()
+}
+
 fn spawn_log_reader<R: Read + Send + 'static>(
     reader: R,
     instance_id: String,
@@ -846,7 +864,8 @@ fn spawn_log_reader<R: Read + Send + 'static>(
     thread::spawn(move || {
         let buf = BufReader::new(reader);
         for line in buf.lines().map_while(Result::ok) {
-            let trimmed = line.trim();
+            let cleaned = strip_ansi(&line);
+            let trimmed = cleaned.as_str();
             if trimmed.is_empty() {
                 continue;
             }
@@ -1033,6 +1052,13 @@ fn now_hms() -> String {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn strips_ansi_escape_sequences() {
+        let raw = "\u{1b}[0m  \u{1b}[1;33m2027-01-01 20:49:37 [W] dial tcp refused\u{1b}[0m";
+        assert_eq!(strip_ansi(raw), "2027-01-01 20:49:37 [W] dial tcp refused");
+        assert_eq!(strip_ansi("plain message"), "plain message");
+    }
 
     #[test]
     fn parses_log_levels_correctly() {

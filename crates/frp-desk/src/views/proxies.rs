@@ -208,21 +208,68 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             }
                                         });
 
-                                    ui.column().gap(4).children(|ui| {
-                                        ui.row()
-                                            .w_fill()
-                                            .gap(10)
-                                            .items_center()
-                                            .justify_between()
-                                            .children(|ui| {
-                                                ui.text(s.public_addr).text_size(12).muted();
-                                                ui.row().gap(6).items_center().children(|ui| {
+                                    ui.column()
+                                        .w_fill()
+                                        .p(10)
+                                        .gap(6)
+                                        .rounded_md()
+                                        .bg(t.muted.alpha(0.5))
+                                        .children(|ui| {
+                                            // Public endpoint row: fixed label + left-aligned addr + single right-aligned badge
+                                            ui.row()
+                                                .w_fill()
+                                                .gap(8)
+                                                .items_center()
+                                                .children(|ui| {
+                                                    ui.text(s.public_addr)
+                                                        .text_size(12)
+                                                        .muted()
+                                                        .w(52);
                                                     ui.text(&public_addr)
                                                         .text_size(12)
                                                         .mono()
-                                                        .truncate();
-                                                    match &pub_probe {
-                                                        Some(res) if res.ok => {
+                                                        .truncate()
+                                                        .w(cpui::Sizing::FILL);
+
+                                                    let proxy_err =
+                                                        if inst_running && enabled {
+                                                            proxy_rt.as_ref().and_then(|ps| {
+                                                                let st = ps
+                                                                    .status
+                                                                    .to_ascii_lowercase();
+                                                                if !ps.err.is_empty()
+                                                                    || st.contains("err")
+                                                                    || st.contains("fail")
+                                                                {
+                                                                    Some(ps.err.clone())
+                                                                } else {
+                                                                    None
+                                                                }
+                                                            })
+                                                        } else {
+                                                            None
+                                                        };
+
+                                                    if let Some(err_msg) = proxy_err {
+                                                        let tip = if err_msg.is_empty() {
+                                                            match lang {
+                                                                ResolvedLanguage::ZhCn => {
+                                                                    "代理状态异常，请在日志中查看详情"
+                                                                        .to_string()
+                                                                }
+                                                                ResolvedLanguage::EnUs => {
+                                                                    "Proxy error; check Logs for details"
+                                                                        .to_string()
+                                                                }
+                                                            }
+                                                        } else {
+                                                            err_msg
+                                                        };
+                                                        ui.badge(s.error_badge)
+                                                            .danger()
+                                                            .tooltip(tip);
+                                                    } else if let Some(res) = &pub_probe {
+                                                        if res.ok {
                                                             let ms = res.latency_ms.unwrap_or(1);
                                                             let tip = match lang {
                                                                 ResolvedLanguage::ZhCn => format!(
@@ -235,8 +282,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                             ui.badge(format!("{ms} ms"))
                                                                 .success()
                                                                 .tooltip(tip);
-                                                        }
-                                                        Some(_) => {
+                                                        } else {
                                                             let tip = match lang {
                                                                 ResolvedLanguage::ZhCn => format!(
                                                                     "连不上公网端点 {public_addr}，请检查防火墙/安全组或 FRPS 状态"
@@ -249,74 +295,33 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                                 .danger()
                                                                 .tooltip(tip);
                                                         }
-                                                        None => {}
-                                                    }
-                                                    if inst_running && enabled {
-                                                        match &proxy_rt {
-                                                            Some(ps)
-                                                                if !ps.err.is_empty()
-                                                                    || ps
-                                                                        .status
-                                                                        .to_ascii_lowercase()
-                                                                        .contains("err")
-                                                                    || ps
-                                                                        .status
-                                                                        .to_ascii_lowercase()
-                                                                        .contains("fail") =>
-                                                            {
-                                                                ui.badge(s.error_badge).danger();
-                                                            }
-                                                            Some(ps)
-                                                                if ps
-                                                                    .status
-                                                                    .eq_ignore_ascii_case(
-                                                                        "running",
-                                                                    ) =>
-                                                            {
-                                                                let tip = match lang {
-                                                                    ResolvedLanguage::ZhCn => {
-                                                                        "隧道已在公网 FRPS 上注册并监听"
-                                                                    }
-                                                                    ResolvedLanguage::EnUs => {
-                                                                        "Tunnel registered on FRPS server"
-                                                                    }
-                                                                };
-                                                                ui.badge(s.tunnel_ok_badge)
-                                                                    .success()
-                                                                    .tooltip(tip);
-                                                            }
-                                                            Some(_) => {
-                                                                ui.badge(s.syncing_badge).warning();
-                                                            }
-                                                            None => {
-                                                                let tip = match lang {
-                                                                    ResolvedLanguage::ZhCn => {
-                                                                        "FRPC 实例正在运行（等待状态同步）"
-                                                                    }
-                                                                    ResolvedLanguage::EnUs => {
-                                                                        "FRPC running (awaiting status sync)"
-                                                                    }
-                                                                };
-                                                                ui.badge(s.running_badge)
-                                                                    .success()
-                                                                    .tooltip(tip);
-                                                            }
-                                                        }
+                                                    } else if inst_running
+                                                        && enabled
+                                                        && let Some(ps) = &proxy_rt
+                                                        && !ps
+                                                            .status
+                                                            .eq_ignore_ascii_case("running")
+                                                    {
+                                                        ui.badge(s.syncing_badge).warning();
                                                     }
                                                 });
-                                            });
-                                        ui.row()
-                                            .w_fill()
-                                            .gap(10)
-                                            .items_center()
-                                            .justify_between()
-                                            .children(|ui| {
-                                                ui.text(s.local_addr).text_size(12).muted();
-                                                ui.row().gap(6).items_center().children(|ui| {
+
+                                            // Local endpoint row: fixed label + left-aligned addr + single right-aligned badge
+                                            ui.row()
+                                                .w_fill()
+                                                .gap(8)
+                                                .items_center()
+                                                .children(|ui| {
+                                                    ui.text(s.local_addr)
+                                                        .text_size(12)
+                                                        .muted()
+                                                        .w(52);
                                                     ui.text(&local_addr)
                                                         .text_size(12)
                                                         .mono()
-                                                        .truncate();
+                                                        .truncate()
+                                                        .w(cpui::Sizing::FILL);
+
                                                     match &probe {
                                                         Some(res) if res.ok => {
                                                             let ms = res.latency_ms.unwrap_or(1);
@@ -368,22 +373,24 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                         None => {}
                                                     }
                                                 });
-                                            });
-                                        ui.row().w_fill().gap(10).justify_between().children(
-                                            |ui| {
-                                                ui.text(s.belongs_to).text_size(12).muted();
-                                                ui.text(&inst_name).text_size(12).muted();
-                                            },
-                                        );
-                                    });
 
-                                    if inst_running
-                                        && enabled
-                                        && let Some(ps) = &proxy_rt
-                                        && !ps.err.is_empty()
-                                    {
-                                        ui.alert(&ps.err).danger();
-                                    }
+                                            // Instance row: fixed label + left-aligned instance name
+                                            ui.row()
+                                                .w_fill()
+                                                .gap(8)
+                                                .items_center()
+                                                .children(|ui| {
+                                                    ui.text(s.belongs_to)
+                                                        .text_size(12)
+                                                        .muted()
+                                                        .w(52);
+                                                    ui.text(&inst_name)
+                                                        .text_size(12)
+                                                        .muted()
+                                                        .truncate()
+                                                        .w(cpui::Sizing::FILL);
+                                                });
+                                        });
 
                                     ui.row().w_fill().gap(6).items_center().children(|ui| {
                                         if !proxy.remark.is_empty() {

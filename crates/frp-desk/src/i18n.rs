@@ -169,12 +169,10 @@ pub struct Strings {
     pub quit: &'static str,
     pub optional: &'static str,
     pub active: &'static str,
-    pub running_badge: &'static str,
     pub syncing_badge: &'static str,
     pub error_badge: &'static str,
     pub ready_badge: &'static str,
     pub in_use_badge: &'static str,
-    pub tunnel_ok_badge: &'static str,
     pub unreachable_badge: &'static str,
 
     // Dashboard
@@ -414,12 +412,10 @@ const ZH: Strings = Strings {
     quit: "退出",
     optional: "可选",
     active: "启用",
-    running_badge: "运行",
     syncing_badge: "同步中",
     error_badge: "异常",
     ready_badge: "已就绪",
     in_use_badge: "使用中",
-    tunnel_ok_badge: "已注册",
     unreachable_badge: "不可达",
 
     svc_running: "隧道服务运行中",
@@ -645,12 +641,10 @@ const EN: Strings = Strings {
     quit: "Quit",
     optional: "Optional",
     active: "enabled",
-    running_badge: "Live",
     syncing_badge: "Syncing",
     error_badge: "Error",
     ready_badge: "Ready",
     in_use_badge: "Active",
-    tunnel_ok_badge: "Registered",
     unreachable_badge: "Unreachable",
 
     svc_running: "Tunnel service running",

@@ -278,8 +278,27 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                     .font_semibold()
                                                     .truncate();
                                             });
-                                            ui.badge(i18n::process_state_label(rt.state, lang))
-                                                .tone(state_tone(rt.state));
+                                            ui.row().gap(6).items_center().children(|ui| {
+                                                if rt.has_connection_error
+                                                    && rt.state == ProcessState::Running
+                                                {
+                                                    let warn_lbl = match lang {
+                                                        ResolvedLanguage::ZhCn => "有告警",
+                                                        ResolvedLanguage::EnUs => "Alerts",
+                                                    };
+                                                    let tip = match lang {
+                                                        ResolvedLanguage::ZhCn => {
+                                                            "详情已记录在日志中，点击下方「日志」查看"
+                                                        }
+                                                        ResolvedLanguage::EnUs => {
+                                                            "See Logs below for error details"
+                                                        }
+                                                    };
+                                                    ui.badge(warn_lbl).warning().tooltip(tip);
+                                                }
+                                                ui.badge(i18n::process_state_label(rt.state, lang))
+                                                    .tone(state_tone(rt.state));
+                                            });
                                         },
                                     );
 
@@ -312,10 +331,6 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         };
                                         ui.text(summary).text_size(12).muted();
                                     });
-
-                                    if let Some(err) = &rt.last_error {
-                                        ui.alert(err).danger();
-                                    }
 
                                     ui.row().w_fill().gap(6).items_center().children(|ui| {
                                         if is_running {
