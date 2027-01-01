@@ -51,22 +51,18 @@ jobs:
             target: x86_64-pc-windows-msvc
             os_label: windows
             arch_label: amd64
-            ext: zip
           - runner: macos-latest
             target: aarch64-apple-darwin
             os_label: darwin
             arch_label: arm64
-            ext: tar.gz
           - runner: macos-latest
             target: x86_64-apple-darwin
             os_label: darwin
             arch_label: amd64
-            ext: tar.gz
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             os_label: linux
             arch_label: amd64
-            ext: tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -88,41 +84,151 @@ jobs:
           else
             VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           fi
+          MSI_VER=$(echo "${VER}" | sed -E 's/-.*$//')
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "msi_version=${MSI_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }} -p frp-desk
 
-      - name: Package Windows archive
+      - name: Package Windows (.zip + NSIS .exe + WiX .msi)
         if: matrix.os_label == 'windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $ver = "${{ steps.ver.outputs.version }}"
+          $msiVer = "${{ steps.ver.outputs.msi_version }}"
           $name = "frp-desk_${ver}_windows_amd64"
+
+          # 1. Portable ZIP
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/frp-desk.exe" "dist/$name/"
           Copy-Item "README.md" "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
 
-      - name: Package Unix archive (and macOS .dmg)
-        if: matrix.os_label != 'windows'
+          # 2. NSIS setup installer (.exe)
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $nsisPath = "C:\Program Files (x86)\NSIS"
+            if (Test-Path "$nsisPath\makensis.exe") {
+              $env:PATH = "$nsisPath;$env:PATH"
+            } else {
+              choco install nsis -y --no-progress
+              $env:PATH = "$nsisPath;$env:PATH"
+            }
+          }
+          makensis "/DVERSION=$ver" "packaging\windows\installer.nsi"
+
+          # 3. WiX v4 MSI installer (.msi)
+          if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version 4.0.5
+            $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          }
+          wix build "packaging\windows\frp-desk.wxs" -arch x64 -d "Version=$msiVer" -o "dist\${name}.msi"
+
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Package Ubuntu / Linux (.tar.gz + .deb + .AppImage)
+        if: matrix.os_label == 'linux'
         shell: bash
         run: |
           set -euo pipefail
           VER="${{ steps.ver.outputs.version }}"
-          NAME="frp-desk_${VER}_${{ matrix.os_label }}_${{ matrix.arch_label }}"
+          NAME="frp-desk_${VER}_linux_amd64"
+          BIN="target/${{ matrix.target }}/release/frp-desk"
+          mkdir -p "dist/${NAME}"
+          cp "${BIN}" "dist/${NAME}/frp-desk"
+          chmod +x "dist/${NAME}/frp-desk"
+          cp README.md "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+
+          # 2. Debian / Ubuntu package (.deb)
+          DEB_DIR="build-deb"
+          rm -rf "${DEB_DIR}"
+          mkdir -p "${DEB_DIR}/DEBIAN"
+          mkdir -p "${DEB_DIR}/usr/bin"
+          mkdir -p "${DEB_DIR}/usr/share/applications"
+          mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps"
+          mkdir -p "${DEB_DIR}/usr/share/doc/frp-desk"
+
+          cp "${BIN}" "${DEB_DIR}/usr/bin/frp-desk"
+          chmod 0755 "${DEB_DIR}/usr/bin/frp-desk"
+          cp assets/icon.png "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps/io.frpdesk.app.png"
+          cp README.md "${DEB_DIR}/usr/share/doc/frp-desk/README.md"
+
+          cat > "${DEB_DIR}/usr/share/applications/io.frpdesk.app.desktop" <<EOF
+          [Desktop Entry]
+          Type=Application
+          Name=FRPDesk
+          Comment=Cross-platform FRP client powered by Rust and CPUI
+          Exec=/usr/bin/frp-desk
+          Icon=io.frpdesk.app
+          Terminal=false
+          Categories=Network;
+          StartupWMClass=io.frpdesk.app
+          EOF
+
+          cat > "${DEB_DIR}/DEBIAN/control" <<EOF
+          Package: frp-desk
+          Version: ${VER}
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Depends: libc6 (>= 2.28), libfontconfig1, libxkbcommon0, libxcb1
+          Maintainer: OriginZero <zhangqingde12138@outlook.com>
+          Description: Cross-platform FRP client powered by Rust and CPUI
+           Lightweight CPU-rendered desktop client for fatedier/frp.
+          EOF
+
+          dpkg-deb --root-owner-group --build "${DEB_DIR}" "dist/${NAME}.deb"
+
+          # 3. Portable AppImage (.AppImage)
+          APP_DIR="FRPDesk.AppDir"
+          rm -rf "${APP_DIR}"
+          mkdir -p "${APP_DIR}/usr/bin"
+          cp "${BIN}" "${APP_DIR}/usr/bin/frp-desk"
+          chmod 0755 "${APP_DIR}/usr/bin/frp-desk"
+          cp assets/icon.png "${APP_DIR}/io.frpdesk.app.png"
+          cp assets/icon.png "${APP_DIR}/.DirIcon"
+          cat > "${APP_DIR}/io.frpdesk.app.desktop" <<EOF
+          [Desktop Entry]
+          Type=Application
+          Name=FRPDesk
+          Comment=Cross-platform FRP client powered by Rust and CPUI
+          Exec=frp-desk
+          Icon=io.frpdesk.app
+          Terminal=false
+          Categories=Network;
+          EOF
+          cat > "${APP_DIR}/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "${HERE}/usr/bin/frp-desk" "$@"
+          EOF
+          chmod 0755 "${APP_DIR}/AppRun"
+
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool "${APP_DIR}" "dist/${NAME}.AppImage"
+          ls -lh dist/
+
+      - name: Package macOS (.tar.gz + .dmg)
+        if: matrix.os_label == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.version }}"
+          NAME="frp-desk_${VER}_darwin_${{ matrix.arch_label }}"
           mkdir -p "dist/${NAME}"
           cp "target/${{ matrix.target }}/release/frp-desk" "dist/${NAME}/frp-desk"
           chmod +x "dist/${NAME}/frp-desk"
           cp README.md "dist/${NAME}/"
           tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
 
-          if [[ "${{ matrix.os_label }}" == "darwin" ]]; then
-            APP_DIR="dist/FRPDesk.app"
-            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
-            cp "target/${{ matrix.target }}/release/frp-desk" "${APP_DIR}/Contents/MacOS/frp-desk"
-            chmod +x "${APP_DIR}/Contents/MacOS/frp-desk"
-            cat > "${APP_DIR}/Contents/Info.plist" <<EOF
+          APP_DIR="dist/FRPDesk.app"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/frp-desk" "${APP_DIR}/Contents/MacOS/frp-desk"
+          chmod +x "${APP_DIR}/Contents/MacOS/frp-desk"
+          cat > "${APP_DIR}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -139,8 +245,8 @@ jobs:
           </dict>
           </plist>
           EOF
-            hdiutil create -volname "FRPDesk" -srcfolder "${APP_DIR}" -ov -format UDZO "dist/${NAME}.dmg"
-          fi
+          hdiutil create -volname "FRPDesk" -srcfolder "${APP_DIR}" -ov -format UDZO "dist/${NAME}.dmg"
+          ls -lh dist/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -148,6 +254,10 @@ jobs:
           name: ${{ matrix.os_label }}-${{ matrix.arch_label }}
           path: |
             dist/*.zip
+            dist/*.exe
+            dist/*.msi
+            dist/*.deb
+            dist/*.AppImage
             dist/*.tar.gz
             dist/*.dmg
 

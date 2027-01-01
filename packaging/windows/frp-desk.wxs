@@ -1,0 +1,51 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="FRPDesk"
+    Manufacturer="OriginZero"
+    Version="$(var.Version)"
+    UpgradeCode="7E2C1B44-3B58-4D9A-9F70-2D0F7A1C8E01"
+    Scope="perUser">
+
+    <SummaryInformation Description="Cross-platform FRP client powered by Rust and CPUI" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of FRPDesk is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="FRPDesk" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="FRPDesk" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="B8A9F2E1-6C41-4E12-8D9C-1F3A5B7C9D02">
+        <File Id="FrpDeskExe" Source="target\x86_64-pc-windows-msvc\release\frp-desk.exe" />
+        <File Id="ReadmeFile" Source="README.md" />
+        <File Id="IconFile" Source="assets\icon.ico" />
+        <RegistryValue Root="HKCU" Key="Software\FRPDesk" Name="msi_installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="StartMenuShortcut" Directory="AppMenuFolder" Guid="C4D7E8F9-1234-4567-89AB-CDEF01234567">
+        <Shortcut
+          Id="AppStartMenuShortcut"
+          Name="FRPDesk"
+          Description="Cross-platform FRP client"
+          Target="[INSTALLFOLDER]frp-desk.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="AppIcon" />
+        <RemoveFolder Id="CleanAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\FRPDesk" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="FRPDesk" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Package>
+</Wix>
