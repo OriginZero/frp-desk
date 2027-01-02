@@ -58,11 +58,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                     || app.proxy_instance_filter == inst.id
                             })
                             .flat_map(|inst| {
-                                let running =
-                                    app.manager.runtime(&inst.id).state == ProcessState::Running;
-                                inst.proxies.iter().map(move |p| {
-                                    (inst.server_addr.clone(), p.clone(), running && p.enabled)
-                                })
+                                inst.proxies
+                                    .iter()
+                                    .map(move |p| (inst.server_addr.clone(), p.clone(), true))
                             })
                             .collect();
                         let count = targets.len();
@@ -270,7 +268,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                             None
                                                         };
 
-                                                    if let Some(err_msg) = proxy_err {
+                                                    if probing_pub {
+                                                        ui.spinner().size(13);
+                                                    } else if let Some(err_msg) = proxy_err {
                                                         let tip = if err_msg.is_empty() {
                                                             match lang {
                                                                 ResolvedLanguage::ZhCn => {
@@ -288,52 +288,70 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                         ui.badge(s.error_badge)
                                                             .danger()
                                                             .tooltip(tip);
-                                                    } else if inst_running && enabled {
-                                                        if probing_pub {
-                                                            ui.spinner().size(13);
-                                                        } else if let Some(res) = &pub_probe {
-                                                            if res.ok {
-                                                                let ms =
-                                                                    res.latency_ms.unwrap_or(1);
-                                                                let tip = match lang {
-                                                                    ResolvedLanguage::ZhCn => {
-                                                                        format!(
-                                                                            "公网端点 {public_addr} TCP 可达（{ms} ms）"
-                                                                        )
-                                                                    }
-                                                                    ResolvedLanguage::EnUs => {
-                                                                        format!(
-                                                                            "Public endpoint {public_addr} reachable via TCP ({ms} ms)"
-                                                                        )
-                                                                    }
-                                                                };
-                                                                ui.badge(format!("{ms} ms"))
-                                                                    .success()
-                                                                    .tooltip(tip);
-                                                            } else {
-                                                                let tip = match lang {
-                                                                    ResolvedLanguage::ZhCn => {
+                                                    } else if let Some(res) = &pub_probe {
+                                                        if res.ok {
+                                                            let ms = res.latency_ms.unwrap_or(1);
+                                                            let tip = match lang {
+                                                                ResolvedLanguage::ZhCn => format!(
+                                                                    "公网端点 {public_addr} TCP 可达（{ms} ms）"
+                                                                ),
+                                                                ResolvedLanguage::EnUs => format!(
+                                                                    "Public endpoint {public_addr} reachable via TCP ({ms} ms)"
+                                                                ),
+                                                            };
+                                                            ui.badge(format!("{ms} ms"))
+                                                                .success()
+                                                                .tooltip(tip);
+                                                        } else {
+                                                            let tip = match lang {
+                                                                ResolvedLanguage::ZhCn => {
+                                                                    if inst_running {
                                                                         format!(
                                                                             "连不上公网端点 {public_addr}，请检查防火墙/安全组或 FRPS 状态"
                                                                         )
+                                                                    } else {
+                                                                        format!(
+                                                                            "连不上公网端点 {public_addr}（当前实例未运行，若端口未监听属正常现象）"
+                                                                        )
                                                                     }
-                                                                    ResolvedLanguage::EnUs => {
+                                                                }
+                                                                ResolvedLanguage::EnUs => {
+                                                                    if inst_running {
                                                                         format!(
                                                                             "Cannot connect to public endpoint {public_addr}. Check firewall or FRPS status."
                                                                         )
+                                                                    } else {
+                                                                        format!(
+                                                                            "Cannot connect to public endpoint {public_addr} (instance is stopped)."
+                                                                        )
                                                                     }
-                                                                };
-                                                                ui.badge(s.unreachable_badge)
-                                                                    .danger()
-                                                                    .tooltip(tip);
-                                                            }
-                                                        } else if let Some(ps) = &proxy_rt
-                                                            && !ps
-                                                                .status
-                                                                .eq_ignore_ascii_case("running")
-                                                        {
-                                                            ui.badge(s.syncing_badge).warning();
+                                                                }
+                                                            };
+                                                            ui.badge(s.unreachable_badge)
+                                                                .danger()
+                                                                .tooltip(tip);
                                                         }
+                                                    } else if !inst_running {
+                                                        let lbl = match lang {
+                                                            ResolvedLanguage::ZhCn => "未启动",
+                                                            ResolvedLanguage::EnUs => "Stopped",
+                                                        };
+                                                        let tip = match lang {
+                                                            ResolvedLanguage::ZhCn => {
+                                                                "实例未运行，未自动探测公网；点击右下角测延迟可手动检测"
+                                                            }
+                                                            ResolvedLanguage::EnUs => {
+                                                                "Instance not running; click Ping to test public endpoint manually"
+                                                            }
+                                                        };
+                                                        ui.badge(lbl).tooltip(tip);
+                                                    } else if enabled
+                                                        && let Some(ps) = &proxy_rt
+                                                        && !ps
+                                                            .status
+                                                            .eq_ignore_ascii_case("running")
+                                                    {
+                                                        ui.badge(s.syncing_badge).warning();
                                                     }
                                                 });
 
@@ -462,7 +480,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             app.probe_proxy(
                                                 &server_addr,
                                                 &proxy,
-                                                inst_running && enabled,
+                                                true,
                                                 Some(waker),
                                             );
                                         }

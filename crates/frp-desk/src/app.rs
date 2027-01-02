@@ -655,6 +655,29 @@ impl FrpDeskApp {
         }
     }
 
+    pub fn probe_public_for_instance(&mut self, inst: &InstanceConfig) {
+        let waker = self.ui_waker.clone();
+        for p in inst.proxies.iter().filter(|p| p.enabled) {
+            if let Some((pub_host, pub_port)) = public_probe_target(p, &inst.server_addr) {
+                let pub_key = format!("pub:{}", p.id);
+                if self.probing_keys.insert(pub_key.clone()) {
+                    let wake_pub = waker.clone();
+                    self.manager.probe_endpoint_with_notify(
+                        pub_key,
+                        pub_host,
+                        pub_port,
+                        1500,
+                        move || {
+                            if let Some(w) = wake_pub {
+                                w.wake();
+                            }
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     fn probe_instance_once(&mut self, inst: &InstanceConfig) {
         let is_running = self.manager.runtime(&inst.id).state == ProcessState::Running;
         let waker = self.ui_waker.clone();
@@ -1236,9 +1259,26 @@ impl FrpDeskApp {
             }
         }
 
+        let was_running: HashSet<String> = self
+            .config
+            .instances
+            .iter()
+            .filter(|inst| self.manager.runtime(&inst.id).state == ProcessState::Running)
+            .map(|inst| inst.id.clone())
+            .collect();
         let events = self.manager.drain_events();
+        let mut just_registered: Vec<(String, String)> = Vec::new();
         for ev in events {
             match ev {
+                FrpEvent::Log(entry) => {
+                    if entry
+                        .message
+                        .to_ascii_lowercase()
+                        .contains("start proxy success")
+                    {
+                        just_registered.push((entry.instance_id, entry.message));
+                    }
+                }
                 FrpEvent::ReloadFinished { ok, message, .. } => {
                     self.notify(if ok { Tone::Success } else { Tone::Warning }, message);
                 }
@@ -1247,15 +1287,7 @@ impl FrpDeskApp {
                     if let Some(id) = res.proxy_id.strip_prefix("srv:") {
                         self.server_probes.insert(id.to_string(), res);
                     } else if let Some(id) = res.proxy_id.strip_prefix("pub:") {
-                        let keep = self.config.instances.iter().any(|inst| {
-                            self.manager.runtime(&inst.id).state == ProcessState::Running
-                                && inst.proxies.iter().any(|p| p.id == id && p.enabled)
-                        });
-                        if keep {
-                            self.public_probes.insert(id.to_string(), res);
-                        } else {
-                            self.public_probes.remove(id);
-                        }
+                        self.public_probes.insert(id.to_string(), res);
                     } else {
                         self.probes.insert(res.proxy_id.clone(), res);
                     }
@@ -1281,6 +1313,58 @@ impl FrpDeskApp {
                     self.reconnect_due.remove(&instance_id);
                 }
                 _ => {}
+            }
+        }
+
+        // Automatically probe public endpoints once an instance connects (Starting -> Running)
+        // or when a proxy logs `start proxy success`.
+        let newly_running: Vec<InstanceConfig> = self
+            .config
+            .instances
+            .iter()
+            .filter(|inst| {
+                self.manager.runtime(&inst.id).state == ProcessState::Running
+                    && !was_running.contains(&inst.id)
+            })
+            .cloned()
+            .collect();
+        for inst in newly_running {
+            self.probe_public_for_instance(&inst);
+        }
+        for (inst_id, msg) in just_registered {
+            let Some(inst) = self
+                .config
+                .instances
+                .iter()
+                .find(|i| i.id == inst_id)
+                .cloned()
+            else {
+                continue;
+            };
+            if self.manager.runtime(&inst_id).state != ProcessState::Running {
+                continue;
+            }
+            for p in inst.proxies.iter().filter(|p| p.enabled) {
+                let marker = format!("[{}]", p.name);
+                if msg.contains(&marker)
+                    && let Some((pub_host, pub_port)) = public_probe_target(p, &inst.server_addr)
+                {
+                    let pub_key = format!("pub:{}", p.id);
+                    if self.probing_keys.insert(pub_key.clone()) {
+                        let wake_pub = self.ui_waker.clone();
+                        self.manager.probe_endpoint_with_notify(
+                            pub_key,
+                            pub_host,
+                            pub_port,
+                            1500,
+                            move || {
+                                if let Some(w) = wake_pub {
+                                    w.wake();
+                                }
+                            },
+                        );
+                    }
+                }
             }
         }
 
