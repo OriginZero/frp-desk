@@ -7,7 +7,7 @@ pub mod sheets;
 pub mod shell;
 
 use cpui::{Color, Tone, Ui};
-use frp_core::{LogLevel, ProcessState};
+use frp_core::ProcessState;
 
 pub fn state_tone(state: ProcessState) -> Tone {
     match state {
@@ -25,15 +25,6 @@ pub fn state_color(ui: &Ui<'_>, state: ProcessState) -> Color {
         ProcessState::Starting => t.warning,
         ProcessState::Error => t.danger,
         ProcessState::Stopped => t.muted_foreground,
-    }
-}
-
-pub fn log_level_color(ui: &Ui<'_>, level: LogLevel) -> Color {
-    let t = ui.theme();
-    match level {
-        LogLevel::Info => t.accent,
-        LogLevel::Warn => t.warning,
-        LogLevel::Error => t.danger,
     }
 }
 

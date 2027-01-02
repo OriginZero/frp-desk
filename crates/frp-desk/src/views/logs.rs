@@ -2,7 +2,6 @@ use cpui::{IconName, Sizing, Tone, Ui};
 use frp_core::{LogLevel, ResolvedLanguage};
 
 use crate::app::{FrpDeskApp, LogFilter};
-use crate::views::log_level_color;
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     let t = ui.theme();
@@ -128,8 +127,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 }
             });
 
-        // Virtualized auto-scroll list (CPU-friendly for thousands of log lines)
-        ui.column().w_fill().h(Sizing::FILL).p(16).children(|ui| {
+        // Selectable, multi-line copyable rich-text log viewer (shows latest 500 lines for smooth CPU rendering).
+        const MAX_DISPLAY_LINES: usize = 500;
+        ui.column().w_fill().h(Sizing::FILL).p(16).gap(6).children(|ui| {
             if entries.is_empty() {
                 ui.column()
                     .fill()
@@ -144,56 +144,58 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             .description(s.no_logs_desc);
                     });
             } else {
-                ui.list(entries.len())
-                    .row_height(26)
-                    .stick_to_end()
+                let total = entries.len();
+                let start = total.saturating_sub(MAX_DISPLAY_LINES);
+                let visible = &entries[start..];
+                if start > 0 {
+                    let note = match lang {
+                        ResolvedLanguage::ZhCn => {
+                            format!("仅显示最近 {MAX_DISPLAY_LINES} 条（共 {total} 条，点「复制」或「导出」获取全部）")
+                        }
+                        ResolvedLanguage::EnUs => {
+                            format!("Showing latest {MAX_DISPLAY_LINES} of {total} lines (use Copy or Export for all)")
+                        }
+                    };
+                    ui.text(note).text_size(11).muted();
+                }
+
+                ui.scroll()
                     .fill()
+                    .stick_to_end()
+                    .bg_surface()
                     .bordered()
                     .rounded_md()
-                    .show(|ui, idx| {
-                        let e = &entries[idx];
-                        let level_color = log_level_color(ui, e.level);
-                        let line_text = format!(
-                            "[{}] [{}] [{}] {}",
-                            e.timestamp,
-                            e.level.label(),
-                            e.instance_name,
-                            e.message
-                        );
-                        ui.row()
-                            .w_fill()
-                            .h(26)
-                            .px(10)
-                            .gap(10)
-                            .items_center()
-                            .bg(if e.level == LogLevel::Error {
-                                t.danger.alpha(0.08)
-                            } else if idx % 2 == 1 {
-                                t.muted.alpha(0.45)
-                            } else {
-                                t.surface
+                    .children(|ui| {
+                        ui.column().w_fill().p(12).children(|ui| {
+                            ui.rich_text::<()>(|rt| {
+                                for (i, e) in visible.iter().enumerate() {
+                                    let level_color = match e.level {
+                                        LogLevel::Info => t.accent,
+                                        LogLevel::Warn => t.warning,
+                                        LogLevel::Error => t.danger,
+                                    };
+                                    rt.text(format!("{} ", e.timestamp)).mono().muted();
+                                    rt.text(format!("{:<5} ", e.level.label()))
+                                        .mono()
+                                        .font_bold()
+                                        .text_color(level_color);
+                                    rt.text(format!("[{}] ", e.instance_name)).mono().muted();
+                                    let msg_run = rt.text(&e.message).mono();
+                                    if e.level == LogLevel::Error {
+                                        let _ = msg_run.text_color(t.danger);
+                                    } else if e.level == LogLevel::Warn {
+                                        let _ = msg_run.text_color(t.warning);
+                                    }
+                                    if i + 1 < visible.len() {
+                                        rt.text("\n");
+                                    }
+                                }
                             })
-                            .children(|ui| {
-                                ui.text(&e.timestamp).text_size(11).mono().muted().w(66);
-                                ui.text(e.level.label())
-                                    .text_size(11)
-                                    .mono()
-                                    .font_semibold()
-                                    .text_color(level_color)
-                                    .w(46);
-                                ui.text(format!("[{}]", e.instance_name))
-                                    .text_size(11)
-                                    .muted()
-                                    .truncate()
-                                    .w(110);
-                                ui.text(&e.message)
-                                    .text_size(12)
-                                    .mono()
-                                    .selectable()
-                                    .truncate()
-                                    .w(Sizing::FILL);
-                                ui.copy_button(&line_text).small();
-                            });
+                            .text_size(12)
+                            .line_height(1.55)
+                            .selectable()
+                            .w_fill();
+                        });
                     });
             }
         });

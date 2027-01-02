@@ -33,30 +33,47 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
 
                     ui.spacer();
 
+                    let any_probing = app.is_probing_any_proxy();
                     if ui
-                        .button(s.probe_all)
+                        .button(if any_probing {
+                            match lang {
+                                ResolvedLanguage::ZhCn => "测速中",
+                                ResolvedLanguage::EnUs => "Testing",
+                            }
+                        } else {
+                            s.probe_all
+                        })
                         .outline()
                         .small()
                         .icon(IconName::Wifi)
+                        .disabled(any_probing)
                         .clicked()
                     {
-                        let mut count = 0usize;
+                        let targets: Vec<_> = app
+                            .config
+                            .instances
+                            .iter()
+                            .filter(|inst| {
+                                app.proxy_instance_filter.is_empty()
+                                    || app.proxy_instance_filter == inst.id
+                            })
+                            .flat_map(|inst| {
+                                let running =
+                                    app.manager.runtime(&inst.id).state == ProcessState::Running;
+                                inst.proxies.iter().map(move |p| {
+                                    (inst.server_addr.clone(), p.clone(), running && p.enabled)
+                                })
+                            })
+                            .collect();
+                        let count = targets.len();
                         let waker = ui.waker();
-                        for inst in &app.config.instances {
-                            if !app.proxy_instance_filter.is_empty()
-                                && app.proxy_instance_filter != inst.id
-                            {
-                                continue;
-                            }
-                            for p in &inst.proxies {
-                                app.probe_proxy(&inst.server_addr, p, Some(waker.clone()));
-                                count += 1;
-                            }
+                        for (server_addr, p, probe_public) in targets {
+                            app.probe_proxy(&server_addr, &p, probe_public, Some(waker.clone()));
                         }
                         let msg = match lang {
-                            ResolvedLanguage::ZhCn => format!("正在探测 {count} 条隧道…"),
+                            ResolvedLanguage::ZhCn => format!("正在检测 {count} 条隧道延迟…"),
                             ResolvedLanguage::EnUs => {
-                                format!("Probing {count} proxy rule(s)…")
+                                format!("Checking latency for {count} proxy rule(s)…")
                             }
                         };
                         app.notify(Tone::Neutral, msg);
@@ -166,6 +183,9 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                             let local_addr = proxy.local_endpoint();
                             let probe = app.probes.get(&proxy.id).cloned();
                             let pub_probe = app.public_probes.get(&proxy.id).cloned();
+                            let probing_local = app.is_probing_local(&proxy.id);
+                            let probing_pub = app.is_probing_public(&proxy.id);
+                            let probing_this = probing_local || probing_pub;
                             let rt = app.manager.runtime(&inst_id);
                             let inst_running = rt.state == ProcessState::Running;
                             let proxy_rt = rt.proxy_status(&proxy.name).cloned();
@@ -268,41 +288,52 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                         ui.badge(s.error_badge)
                                                             .danger()
                                                             .tooltip(tip);
-                                                    } else if let Some(res) = &pub_probe {
-                                                        if res.ok {
-                                                            let ms = res.latency_ms.unwrap_or(1);
-                                                            let tip = match lang {
-                                                                ResolvedLanguage::ZhCn => format!(
-                                                                    "公网端点 {public_addr} TCP 可达（{ms} ms）"
-                                                                ),
-                                                                ResolvedLanguage::EnUs => format!(
-                                                                    "Public endpoint {public_addr} reachable via TCP ({ms} ms)"
-                                                                ),
-                                                            };
-                                                            ui.badge(format!("{ms} ms"))
-                                                                .success()
-                                                                .tooltip(tip);
-                                                        } else {
-                                                            let tip = match lang {
-                                                                ResolvedLanguage::ZhCn => format!(
-                                                                    "连不上公网端点 {public_addr}，请检查防火墙/安全组或 FRPS 状态"
-                                                                ),
-                                                                ResolvedLanguage::EnUs => format!(
-                                                                    "Cannot connect to public endpoint {public_addr}. Check firewall or FRPS status."
-                                                                ),
-                                                            };
-                                                            ui.badge(s.unreachable_badge)
-                                                                .danger()
-                                                                .tooltip(tip);
+                                                    } else if inst_running && enabled {
+                                                        if probing_pub {
+                                                            ui.spinner().size(13);
+                                                        } else if let Some(res) = &pub_probe {
+                                                            if res.ok {
+                                                                let ms =
+                                                                    res.latency_ms.unwrap_or(1);
+                                                                let tip = match lang {
+                                                                    ResolvedLanguage::ZhCn => {
+                                                                        format!(
+                                                                            "公网端点 {public_addr} TCP 可达（{ms} ms）"
+                                                                        )
+                                                                    }
+                                                                    ResolvedLanguage::EnUs => {
+                                                                        format!(
+                                                                            "Public endpoint {public_addr} reachable via TCP ({ms} ms)"
+                                                                        )
+                                                                    }
+                                                                };
+                                                                ui.badge(format!("{ms} ms"))
+                                                                    .success()
+                                                                    .tooltip(tip);
+                                                            } else {
+                                                                let tip = match lang {
+                                                                    ResolvedLanguage::ZhCn => {
+                                                                        format!(
+                                                                            "连不上公网端点 {public_addr}，请检查防火墙/安全组或 FRPS 状态"
+                                                                        )
+                                                                    }
+                                                                    ResolvedLanguage::EnUs => {
+                                                                        format!(
+                                                                            "Cannot connect to public endpoint {public_addr}. Check firewall or FRPS status."
+                                                                        )
+                                                                    }
+                                                                };
+                                                                ui.badge(s.unreachable_badge)
+                                                                    .danger()
+                                                                    .tooltip(tip);
+                                                            }
+                                                        } else if let Some(ps) = &proxy_rt
+                                                            && !ps
+                                                                .status
+                                                                .eq_ignore_ascii_case("running")
+                                                        {
+                                                            ui.badge(s.syncing_badge).warning();
                                                         }
-                                                    } else if inst_running
-                                                        && enabled
-                                                        && let Some(ps) = &proxy_rt
-                                                        && !ps
-                                                            .status
-                                                            .eq_ignore_ascii_case("running")
-                                                    {
-                                                        ui.badge(s.syncing_badge).warning();
                                                     }
                                                 });
 
@@ -322,55 +353,64 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                         .truncate()
                                                         .w(cpui::Sizing::FILL);
 
-                                                    match &probe {
-                                                        Some(res) if res.ok => {
-                                                            let ms = res.latency_ms.unwrap_or(1);
-                                                            let tip = match lang {
-                                                                ResolvedLanguage::ZhCn => format!(
-                                                                    "本地端口 {local_addr} TCP 可达（{ms} ms）"
-                                                                ),
-                                                                ResolvedLanguage::EnUs => format!(
-                                                                    "Local port {local_addr} reachable via TCP ({ms} ms)"
-                                                                ),
-                                                            };
-                                                            ui.badge(format!("{ms} ms"))
-                                                                .success()
-                                                                .tooltip(tip);
-                                                        }
-                                                        Some(_) => {
-                                                            let tip = match lang {
-                                                                ResolvedLanguage::ZhCn => {
-                                                                    if proxy.proxy_type
-                                                                        == ProxyType::Udp
-                                                                    {
+                                                    if probing_local {
+                                                        ui.spinner().size(13);
+                                                    } else {
+                                                        match &probe {
+                                                            Some(res) if res.ok => {
+                                                                let ms =
+                                                                    res.latency_ms.unwrap_or(1);
+                                                                let tip = match lang {
+                                                                    ResolvedLanguage::ZhCn => {
                                                                         format!(
-                                                                            "无法探测本地端口 {local_addr}：UDP 隧道不支持 TCP 探测"
-                                                                        )
-                                                                    } else {
-                                                                        format!(
-                                                                            "连不上本地端口 {local_addr}，请确认本机服务已启动（点右下角探测图标重试）"
+                                                                            "本地端口 {local_addr} TCP 可达（{ms} ms）"
                                                                         )
                                                                     }
-                                                                }
-                                                                ResolvedLanguage::EnUs => {
-                                                                    if proxy.proxy_type
-                                                                        == ProxyType::Udp
-                                                                    {
+                                                                    ResolvedLanguage::EnUs => {
                                                                         format!(
-                                                                            "Cannot probe {local_addr}: UDP proxies are not TCP-probeable"
-                                                                        )
-                                                                    } else {
-                                                                        format!(
-                                                                            "Cannot connect to {local_addr}. Ensure the local service is running, then click Probe."
+                                                                            "Local port {local_addr} reachable via TCP ({ms} ms)"
                                                                         )
                                                                     }
-                                                                }
-                                                            };
-                                                            ui.badge(s.unreachable_badge)
-                                                                .danger()
-                                                                .tooltip(tip);
+                                                                };
+                                                                ui.badge(format!("{ms} ms"))
+                                                                    .success()
+                                                                    .tooltip(tip);
+                                                            }
+                                                            Some(_) => {
+                                                                let tip = match lang {
+                                                                    ResolvedLanguage::ZhCn => {
+                                                                        if proxy.proxy_type
+                                                                            == ProxyType::Udp
+                                                                        {
+                                                                            format!(
+                                                                                "无法探测本地端口 {local_addr}：UDP 隧道不支持 TCP 探测"
+                                                                            )
+                                                                        } else {
+                                                                            format!(
+                                                                                "连不上本地端口 {local_addr}，请确认本机服务已启动（点右下角测延迟图标重试）"
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    ResolvedLanguage::EnUs => {
+                                                                        if proxy.proxy_type
+                                                                            == ProxyType::Udp
+                                                                        {
+                                                                            format!(
+                                                                                "Cannot probe {local_addr}: UDP proxies are not TCP-probeable"
+                                                                            )
+                                                                        } else {
+                                                                            format!(
+                                                                                "Cannot connect to {local_addr}. Ensure the local service is running, then click Probe."
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                };
+                                                                ui.badge(s.unreachable_badge)
+                                                                    .danger()
+                                                                    .tooltip(tip);
+                                                            }
+                                                            None => {}
                                                         }
-                                                        None => {}
                                                     }
                                                 });
 
@@ -400,7 +440,16 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                         ui.spacer();
 
                                         ui.copy_button(&public_addr).small();
-                                        if ui
+                                        if probing_this {
+                                            ui.row()
+                                                .w(28)
+                                                .h(26)
+                                                .items_center()
+                                                .justify_center()
+                                                .children(|ui| {
+                                                    ui.spinner().size(13);
+                                                });
+                                        } else if ui
                                             .button(s.probe)
                                             .ghost()
                                             .small()
@@ -410,7 +459,12 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                             .clicked()
                                         {
                                             let waker = ui.waker();
-                                            app.probe_proxy(&server_addr, &proxy, Some(waker));
+                                            app.probe_proxy(
+                                                &server_addr,
+                                                &proxy,
+                                                inst_running && enabled,
+                                                Some(waker),
+                                            );
                                         }
                                         if ui
                                             .button(s.edit)

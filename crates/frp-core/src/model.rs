@@ -559,6 +559,10 @@ pub struct AppConfig {
     pub last_update_check_ts: u64,
     #[serde(default)]
     pub last_update_check_source: String,
+    #[serde(default = "default_true")]
+    pub restore_last_running: bool,
+    #[serde(default)]
+    pub last_running_instances: Vec<String>,
     #[serde(default)]
     pub pending_update_cleanup: Option<PendingUpdateCleanup>,
     pub instances: Vec<InstanceConfig>,
@@ -587,6 +591,8 @@ impl Default for AppConfig {
             notify_updates: true,
             last_update_check_ts: 0,
             last_update_check_source: String::new(),
+            restore_last_running: true,
+            last_running_instances: Vec::new(),
             pending_update_cleanup: None,
             instances: vec![sample_demo_instance()],
         }
@@ -611,6 +617,23 @@ impl AppConfig {
             .iter()
             .map(InstanceConfig::enabled_proxy_count)
             .sum()
+    }
+
+    pub fn mark_instance_running(&mut self, id: &str) {
+        if !self.last_running_instances.iter().any(|x| x == id) {
+            self.last_running_instances.push(id.to_string());
+        }
+    }
+
+    pub fn unmark_instance_running(&mut self, id: &str) {
+        self.last_running_instances.retain(|x| x != id);
+    }
+
+    pub fn prune_last_running(&mut self) -> bool {
+        let before = self.last_running_instances.len();
+        self.last_running_instances
+            .retain(|id| self.instances.iter().any(|i| i.id == *id));
+        self.last_running_instances.len() != before
     }
 }
 
@@ -703,5 +726,28 @@ mod tests {
 
         let stcp = ProxyConfig::new("db", ProxyType::Stcp, 5432);
         assert_eq!(stcp.public_endpoint("frp.example.com"), "stcp://db");
+    }
+
+    #[test]
+    fn restores_last_running_defaults_for_old_configs() {
+        let mut val = serde_json::to_value(AppConfig::default()).expect("serialize default");
+        let obj = val.as_object_mut().expect("object");
+        obj.remove("restore_last_running");
+        obj.remove("last_running_instances");
+        let mut cfg: AppConfig = serde_json::from_value(val).expect("parse old config");
+        assert!(cfg.restore_last_running);
+        assert!(cfg.last_running_instances.is_empty());
+
+        cfg.instances
+            .push(InstanceConfig::new("a", "127.0.0.1", 7000, 7400));
+        let id = cfg.instances[0].id.clone();
+        cfg.mark_instance_running(&id);
+        cfg.mark_instance_running(&id);
+        assert_eq!(cfg.last_running_instances.len(), 1);
+        cfg.mark_instance_running("stale-deleted-id");
+        assert!(cfg.prune_last_running());
+        assert_eq!(cfg.last_running_instances, vec![id.clone()]);
+        cfg.unmark_instance_running(&id);
+        assert!(cfg.last_running_instances.is_empty());
     }
 }

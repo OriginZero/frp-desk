@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,6 +132,8 @@ pub struct FrpDeskApp {
     lang_dirty: bool,
     pub probes: HashMap<String, ProbeResult>,
     pub public_probes: HashMap<String, ProbeResult>,
+    pub server_probes: HashMap<String, ProbeResult>,
+    pub probing_keys: HashSet<String>,
     pub binary_status: Option<String>,
     pub installed_frpcs: Vec<InstalledFrpc>,
     pub available_releases: Vec<FrpRelease>,
@@ -259,6 +261,8 @@ impl FrpDeskApp {
             lang_dirty: false,
             probes: HashMap::new(),
             public_probes: HashMap::new(),
+            server_probes: HashMap::new(),
+            probing_keys: HashSet::new(),
             binary_status,
             installed_frpcs,
             available_releases: Vec::new(),
@@ -556,39 +560,107 @@ impl FrpDeskApp {
         }
     }
 
-    pub fn probe_proxy(&self, server_addr: &str, proxy: &ProxyConfig, waker: Option<Waker>) {
-        let wake_local = waker.clone();
-        self.manager.probe_endpoint_with_notify(
-            proxy.id.clone(),
-            proxy.local_ip.clone(),
-            proxy.local_port,
-            800,
-            move || {
-                if let Some(w) = wake_local {
-                    w.wake();
-                }
-            },
-        );
-        if let Some((pub_host, pub_port)) = public_probe_target(proxy, server_addr) {
-            let wake_pub = waker;
+    pub fn is_probing_local(&self, proxy_id: &str) -> bool {
+        self.probing_keys.contains(proxy_id)
+    }
+
+    pub fn is_probing_public(&self, proxy_id: &str) -> bool {
+        self.probing_keys.contains(&format!("pub:{proxy_id}"))
+    }
+
+    pub fn is_probing_any_server(&self) -> bool {
+        self.probing_keys.iter().any(|k| k.starts_with("srv:"))
+    }
+
+    pub fn is_probing_any_proxy(&self) -> bool {
+        self.probing_keys.iter().any(|k| !k.starts_with("srv:"))
+    }
+
+    pub fn clear_public_probes_for(&mut self, instance_id: &str) {
+        if let Some(inst) = self.config.instances.iter().find(|i| i.id == instance_id) {
+            for p in &inst.proxies {
+                self.public_probes.remove(&p.id);
+                self.probing_keys.remove(&format!("pub:{}", p.id));
+            }
+        }
+    }
+
+    pub fn probe_proxy(
+        &mut self,
+        server_addr: &str,
+        proxy: &ProxyConfig,
+        probe_public: bool,
+        waker: Option<Waker>,
+    ) {
+        if self.probing_keys.insert(proxy.id.clone()) {
+            let wake_local = waker.clone();
             self.manager.probe_endpoint_with_notify(
-                format!("pub:{}", proxy.id),
-                pub_host,
-                pub_port,
-                1500,
+                proxy.id.clone(),
+                proxy.local_ip.clone(),
+                proxy.local_port,
+                800,
                 move || {
-                    if let Some(w) = wake_pub {
+                    if let Some(w) = wake_local {
                         w.wake();
                     }
                 },
             );
         }
+        if !probe_public {
+            self.public_probes.remove(&proxy.id);
+            self.probing_keys.remove(&format!("pub:{}", proxy.id));
+            return;
+        }
+        if let Some((pub_host, pub_port)) = public_probe_target(proxy, server_addr) {
+            let pub_key = format!("pub:{}", proxy.id);
+            if self.probing_keys.insert(pub_key.clone()) {
+                let wake_pub = waker;
+                self.manager.probe_endpoint_with_notify(
+                    pub_key,
+                    pub_host,
+                    pub_port,
+                    1500,
+                    move || {
+                        if let Some(w) = wake_pub {
+                            w.wake();
+                        }
+                    },
+                );
+            }
+        }
     }
 
-    fn probe_instance_once(&self, inst: &InstanceConfig) {
+    pub fn probe_server(&mut self, inst: &InstanceConfig, waker: Option<Waker>) {
+        let key = format!("srv:{}", inst.id);
+        if !self.probing_keys.insert(key.clone()) {
+            return;
+        }
+        self.manager.probe_endpoint_with_notify(
+            key,
+            inst.server_addr.clone(),
+            inst.server_port,
+            1500,
+            move || {
+                if let Some(w) = waker {
+                    w.wake();
+                }
+            },
+        );
+    }
+
+    pub fn probe_all_servers(&mut self, waker: Option<Waker>) {
+        let instances = self.config.instances.clone();
+        for inst in &instances {
+            self.probe_server(inst, waker.clone());
+        }
+    }
+
+    fn probe_instance_once(&mut self, inst: &InstanceConfig) {
+        let is_running = self.manager.runtime(&inst.id).state == ProcessState::Running;
         let waker = self.ui_waker.clone();
+        self.probe_server(inst, waker.clone());
         for p in inst.proxies.iter().filter(|p| p.enabled) {
-            self.probe_proxy(&inst.server_addr, p, waker.clone());
+            self.probe_proxy(&inst.server_addr, p, is_running, waker.clone());
         }
     }
 
@@ -610,6 +682,8 @@ impl FrpDeskApp {
             },
         ) {
             Ok(()) => {
+                self.config.mark_instance_running(id);
+                self.save_config();
                 self.probe_instance_once(&inst);
                 let msg = match self.active_lang {
                     ResolvedLanguage::ZhCn => format!("正在启动「{}」", inst.name),
@@ -634,6 +708,9 @@ impl FrpDeskApp {
             return;
         };
         self.manager.stop_instance(id, &name);
+        self.clear_public_probes_for(id);
+        self.config.unmark_instance_running(id);
+        self.save_config();
         let msg = match self.active_lang {
             ResolvedLanguage::ZhCn => format!("已停止「{name}」"),
             ResolvedLanguage::EnUs => format!("Stopped \"{name}\""),
@@ -648,6 +725,7 @@ impl FrpDeskApp {
             return;
         };
         self.manager.stop_instance(&inst.id, &inst.name);
+        self.clear_public_probes_for(&inst.id);
         let wake = self.ui_waker.clone();
         match self.manager.start_instance_with_notify(
             &inst,
@@ -696,14 +774,18 @@ impl FrpDeskApp {
                     },
                 ) {
                     Ok(()) => {
+                        self.config.mark_instance_running(&inst.id);
                         self.probe_instance_once(inst);
                         started += 1;
                     }
                     Err(e) => last_err = Some(e),
                 }
+            } else {
+                self.config.mark_instance_running(&inst.id);
             }
         }
         if started > 0 {
+            self.save_config();
             let msg = match self.active_lang {
                 ResolvedLanguage::ZhCn => format!("已启动 {started} 个实例"),
                 ResolvedLanguage::EnUs => format!("Started {started} instance(s)"),
@@ -721,6 +803,10 @@ impl FrpDeskApp {
     pub fn stop_all(&mut self) {
         self.reconnect_due.clear();
         self.reconnect_attempts.clear();
+        self.public_probes.clear();
+        self.probing_keys.retain(|k| !k.starts_with("pub:"));
+        self.config.last_running_instances.clear();
+        self.save_config();
         self.manager.stop_all();
         self.notify(Tone::Neutral, self.s().toast_all_stopped);
     }
@@ -1157,9 +1243,19 @@ impl FrpDeskApp {
                     self.notify(if ok { Tone::Success } else { Tone::Warning }, message);
                 }
                 FrpEvent::ProbeFinished(res) => {
-                    if let Some(id) = res.proxy_id.strip_prefix("pub:") {
-                        let key = id.to_string();
-                        self.public_probes.insert(key, res);
+                    self.probing_keys.remove(&res.proxy_id);
+                    if let Some(id) = res.proxy_id.strip_prefix("srv:") {
+                        self.server_probes.insert(id.to_string(), res);
+                    } else if let Some(id) = res.proxy_id.strip_prefix("pub:") {
+                        let keep = self.config.instances.iter().any(|inst| {
+                            self.manager.runtime(&inst.id).state == ProcessState::Running
+                                && inst.proxies.iter().any(|p| p.id == id && p.enabled)
+                        });
+                        if keep {
+                            self.public_probes.insert(id.to_string(), res);
+                        } else {
+                            self.public_probes.remove(id);
+                        }
                     } else {
                         self.probes.insert(res.proxy_id.clone(), res);
                     }
@@ -1170,6 +1266,7 @@ impl FrpDeskApp {
                     error,
                     ..
                 } => {
+                    self.clear_public_probes_for(&instance_id);
                     if let Some(err) = error {
                         self.notify(Tone::Danger, err);
                     }
@@ -1180,6 +1277,7 @@ impl FrpDeskApp {
                     state: ProcessState::Stopped,
                     ..
                 } => {
+                    self.clear_public_probes_for(&instance_id);
                     self.reconnect_due.remove(&instance_id);
                 }
                 _ => {}
@@ -1472,6 +1570,7 @@ impl App for FrpDeskApp {
                 self.reconnect_due.remove(&id);
                 self.reconnect_attempts.remove(&id);
                 self.manager.stop_instance(&id, &name);
+                self.config.unmark_instance_running(&id);
                 self.config.instances.retain(|i| i.id != id);
                 self.save_config();
                 self.pending_delete_instance = None;
@@ -1530,17 +1629,24 @@ impl App for FrpDeskApp {
         self.process_events();
         self.sync_tray(app.waker());
 
-        // Auto-start instances flagged with `auto_start = true` once on launch.
+        // Auto-start instances flagged with `auto_start = true` or running on last exit.
         if !self.auto_start_triggered {
             self.auto_start_triggered = true;
+            if self.config.prune_last_running() {
+                self.save_config();
+            }
+            self.probe_all_servers(Some(app.waker()));
+            let restore = self.config.restore_last_running;
+            let to_start: Vec<InstanceConfig> = self
+                .config
+                .instances
+                .iter()
+                .filter(|i| {
+                    i.auto_start || (restore && self.config.last_running_instances.contains(&i.id))
+                })
+                .cloned()
+                .collect();
             if self.binary_status.is_some() {
-                let to_start: Vec<InstanceConfig> = self
-                    .config
-                    .instances
-                    .iter()
-                    .filter(|i| i.auto_start)
-                    .cloned()
-                    .collect();
                 for inst in to_start {
                     let wake = Some(app.waker());
                     if let Err(err) = self.manager.start_instance_with_notify(
@@ -1558,13 +1664,13 @@ impl App for FrpDeskApp {
                         self.probe_instance_once(&inst);
                     }
                 }
-            } else if self.config.instances.iter().any(|i| i.auto_start) {
+            } else if !to_start.is_empty() {
                 let msg = match self.active_lang {
                     ResolvedLanguage::ZhCn => {
-                        "存在设置为自动连接的实例，但未检测到 FRPC 可执行文件"
+                        "存在需要自动恢复/连接的实例，但未检测到 FRPC 可执行文件"
                     }
                     ResolvedLanguage::EnUs => {
-                        "Auto-start instances configured, but FRPC binary was not found"
+                        "Auto-start/restored instances configured, but FRPC binary was not found"
                     }
                 };
                 self.manager.push_global(LogLevel::Warn, msg);

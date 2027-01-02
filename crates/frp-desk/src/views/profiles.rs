@@ -29,7 +29,18 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                     ResolvedLanguage::EnUs => format!("{total} profile(s) · {running} running"),
                 };
                 ui.text(summary).text_size(12).muted();
-                ui.row().gap(8).items_center().children(|ui| {
+                ui.row().gap(10).items_center().children(|ui| {
+                    let restore_lbl = match lang {
+                        ResolvedLanguage::ZhCn => "记住上次运行",
+                        ResolvedLanguage::EnUs => "Restore last run",
+                    };
+                    if ui
+                        .switch(&mut app.config.restore_last_running, restore_lbl)
+                        .small()
+                        .changed()
+                    {
+                        app.save_config();
+                    }
                     if ui
                         .button(s.import_toml)
                         .outline()
@@ -95,6 +106,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 }
 
                 let instances = app.config.instances.clone();
+                let mut auto_start_toggle: Option<(String, bool)> = None;
                 ui.grid(360).w_fill().gap(14).children(|ui| {
                     for inst in instances {
                         ui.key(&inst.id, |ui| {
@@ -173,6 +185,23 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                 ))
                                                 .text_size(12);
                                             });
+                                            ui.row()
+                                                .w_fill()
+                                                .items_center()
+                                                .justify_between()
+                                                .children(|ui| {
+                                                    let auto_lbl = match lang {
+                                                        ResolvedLanguage::ZhCn => "自动启用",
+                                                        ResolvedLanguage::EnUs => "Auto start",
+                                                    };
+                                                    ui.text(auto_lbl).text_size(12).muted();
+                                                    let mut auto_on = inst.auto_start;
+                                                    if ui.switch(&mut auto_on, "").small().changed()
+                                                    {
+                                                        auto_start_toggle =
+                                                            Some((inst.id.clone(), auto_on));
+                                                    }
+                                                });
                                         });
 
                                     ui.row().w_fill().gap(4).items_center().children(|ui| {
@@ -276,6 +305,13 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         });
                     }
                 });
+
+                if let Some((inst_id, auto_on)) = auto_start_toggle {
+                    if let Some(inst) = app.config.instances.iter_mut().find(|i| i.id == inst_id) {
+                        inst.auto_start = auto_on;
+                    }
+                    app.save_config();
+                }
             });
         });
     });

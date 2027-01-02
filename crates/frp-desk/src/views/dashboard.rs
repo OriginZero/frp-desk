@@ -19,38 +19,42 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
         let mut sum = 0u64;
         let mut ok_cnt = 0u64;
         let mut total_probed = 0u64;
-        for p in app.probes.values() {
-            total_probed += 1;
-            if let Some(ms) = p.latency_ms {
-                sum += ms;
-                ok_cnt += 1;
+        for inst in &app.config.instances {
+            if let Some(p) = app.server_probes.get(&inst.id) {
+                total_probed += 1;
+                if let Some(ms) = p.latency_ms {
+                    sum += ms;
+                    ok_cnt += 1;
+                }
             }
         }
         if total_probed == 0 {
             let val = match lang {
-                ResolvedLanguage::ZhCn => "未探测".to_string(),
-                ResolvedLanguage::EnUs => "Not probed".to_string(),
+                ResolvedLanguage::ZhCn => "未检测".to_string(),
+                ResolvedLanguage::EnUs => "Pending".to_string(),
             };
             let hint = match lang {
-                ResolvedLanguage::ZhCn => "启动实例或在隧道页探测".to_string(),
-                ResolvedLanguage::EnUs => "Start or probe in Proxies".to_string(),
+                ResolvedLanguage::ZhCn => "点击测试服务器延迟".to_string(),
+                ResolvedLanguage::EnUs => "Click to test server latency".to_string(),
             };
             (val, hint, Tone::Neutral)
         } else if ok_cnt == 0 {
             let val = match lang {
-                ResolvedLanguage::ZhCn => "不可达".to_string(),
-                ResolvedLanguage::EnUs => "Unreachable".to_string(),
+                ResolvedLanguage::ZhCn => "超时".to_string(),
+                ResolvedLanguage::EnUs => "Timeout".to_string(),
             };
             let hint = match lang {
-                ResolvedLanguage::ZhCn => format!("0/{total_probed} 可达"),
-                ResolvedLanguage::EnUs => format!("0/{total_probed} reachable"),
+                ResolvedLanguage::ZhCn => format!("0/{total_probed} 服务器 · 点击重测"),
+                ResolvedLanguage::EnUs => format!("0/{total_probed} servers · Click to retry"),
             };
             (val, hint, Tone::Danger)
         } else {
             let val = format!("{} ms", sum / ok_cnt);
             let hint = match lang {
-                ResolvedLanguage::ZhCn => format!("{ok_cnt}/{total_probed} 可达"),
-                ResolvedLanguage::EnUs => format!("{ok_cnt}/{total_probed} reachable"),
+                ResolvedLanguage::ZhCn => format!("{ok_cnt}/{total_probed} 服务器 · 点击重测"),
+                ResolvedLanguage::EnUs => {
+                    format!("{ok_cnt}/{total_probed} servers · Click to retry")
+                }
             };
             let tone = if ok_cnt == total_probed {
                 Tone::Success
@@ -204,7 +208,51 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                 ) {
                     app.open_error_details_sheet();
                 }
-                stat_card(ui, s.kpi_latency, latency_val, &latency_hint, latency_tone);
+                let server_probing = app.is_probing_any_server();
+                let lat_clicked = if server_probing {
+                    let (_, resp) = ui
+                        .column()
+                        .p(16)
+                        .gap(6)
+                        .rounded_lg()
+                        .bg_surface()
+                        .bordered()
+                        .shadow_sm()
+                        .children_with_response(|ui| {
+                            ui.text(s.kpi_latency).text_size(12).muted().truncate();
+                            ui.row().gap(8).items_center().children(|ui| {
+                                ui.spinner().size(18);
+                                ui.text(match lang {
+                                    ResolvedLanguage::ZhCn => "测速中",
+                                    ResolvedLanguage::EnUs => "Testing",
+                                })
+                                .text_size(18)
+                                .font_semibold()
+                                .muted();
+                            });
+                            ui.text(match lang {
+                                ResolvedLanguage::ZhCn => "正在检测服务器延迟…",
+                                ResolvedLanguage::EnUs => "Checking server latency…",
+                            })
+                            .text_size(11)
+                            .muted()
+                            .truncate();
+                        });
+                    let _ = resp;
+                    false
+                } else {
+                    stat_card_interactive(
+                        ui,
+                        s.kpi_latency,
+                        latency_val,
+                        &latency_hint,
+                        latency_tone,
+                        !app.config.instances.is_empty(),
+                    )
+                };
+                if lat_clicked {
+                    app.probe_all_servers(Some(ui.waker()));
+                }
             });
 
             // Instance overview section

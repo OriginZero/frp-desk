@@ -10,7 +10,7 @@ use crate::app::{
     ActiveSheet, FrpDeskApp, InstanceTab, LogFilter, NavPage, ProxyBundleState, ProxyEditorTab,
 };
 use crate::i18n;
-use crate::views::{log_level_color, state_tone};
+use crate::views::state_tone;
 
 pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
     if matches!(app.sheet, ActiveSheet::None) {
@@ -808,42 +808,47 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 ui.empty(s.no_instance_logs).icon(IconName::Terminal);
                             });
                     } else {
-                        ui.list(logs_snapshot.len())
-                            .row_height(24)
-                            .stick_to_end()
+                        const MAX_DISPLAY_LINES: usize = 500;
+                        let total = logs_snapshot.len();
+                        let start = total.saturating_sub(MAX_DISPLAY_LINES);
+                        let visible = &logs_snapshot[start..];
+                        let t = ui.theme();
+                        ui.scroll()
                             .fill()
+                            .stick_to_end()
+                            .bg_surface()
                             .bordered()
                             .rounded_md()
-                            .show(|ui, idx| {
-                                let e = &logs_snapshot[idx];
-                                let col = log_level_color(ui, e.level);
-                                let line_text = format!(
-                                    "[{}] [{}] {}",
-                                    e.timestamp,
-                                    e.level.label(),
-                                    e.message
-                                );
-                                ui.row()
-                                    .w_fill()
-                                    .h(24)
-                                    .px(8)
-                                    .gap(8)
-                                    .items_center()
-                                    .children(|ui| {
-                                        ui.text(&e.timestamp).text_size(11).mono().muted().w(62);
-                                        ui.text(e.level.label())
-                                            .text_size(11)
-                                            .mono()
-                                            .text_color(col)
-                                            .w(42);
-                                        ui.text(&e.message)
-                                            .text_size(11)
-                                            .mono()
-                                            .selectable()
-                                            .truncate()
-                                            .w(Sizing::FILL);
-                                        ui.copy_button(&line_text).small();
-                                    });
+                            .children(|ui| {
+                                ui.column().w_fill().p(10).children(|ui| {
+                                    ui.rich_text::<()>(|rt| {
+                                        for (i, e) in visible.iter().enumerate() {
+                                            let col = match e.level {
+                                                frp_core::LogLevel::Info => t.accent,
+                                                frp_core::LogLevel::Warn => t.warning,
+                                                frp_core::LogLevel::Error => t.danger,
+                                            };
+                                            rt.text(format!("{} ", e.timestamp)).mono().muted();
+                                            rt.text(format!("{:<5} ", e.level.label()))
+                                                .mono()
+                                                .font_bold()
+                                                .text_color(col);
+                                            let msg_run = rt.text(&e.message).mono();
+                                            if e.level == frp_core::LogLevel::Error {
+                                                let _ = msg_run.text_color(t.danger);
+                                            } else if e.level == frp_core::LogLevel::Warn {
+                                                let _ = msg_run.text_color(t.warning);
+                                            }
+                                            if i + 1 < visible.len() {
+                                                rt.text("\n");
+                                            }
+                                        }
+                                    })
+                                    .text_size(11)
+                                    .line_height(1.5)
+                                    .selectable()
+                                    .w_fill();
+                                });
                             });
                     }
                 });

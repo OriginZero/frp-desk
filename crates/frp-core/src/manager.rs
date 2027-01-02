@@ -711,7 +711,7 @@ impl FrpManager {
                     proxy_id: key,
                     ok: false,
                     latency_ms: None,
-                    detail: format!("不可达: {e}"),
+                    detail: format!("超时: {e}"),
                 }),
             };
             let _ = tx.send(SequencedEvent {

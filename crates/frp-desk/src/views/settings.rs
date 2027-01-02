@@ -727,6 +727,35 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                         .justify_between()
                         .children(|ui| {
                             ui.column().gap(2).children(|ui| {
+                                ui.text(match lang {
+                                    ResolvedLanguage::ZhCn => "记住上次运行状态",
+                                    ResolvedLanguage::EnUs => "Restore running instances",
+                                })
+                                .font_medium();
+                                ui.text(match lang {
+                                    ResolvedLanguage::ZhCn => {
+                                        "重新打开 FRPDesk 时，自动启动上次退出前仍在运行的实例。"
+                                    }
+                                    ResolvedLanguage::EnUs => {
+                                        "Automatically restart instances that were running when FRPDesk closed."
+                                    }
+                                })
+                                .text_size(12)
+                                .muted();
+                            });
+                            if ui.switch(&mut app.config.restore_last_running, "").changed() {
+                                app.save_config();
+                            }
+                        });
+
+                    ui.separator();
+
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .justify_between()
+                        .children(|ui| {
+                            ui.column().gap(2).children(|ui| {
                                 ui.text(s.launch_at_login).font_medium();
                                 #[cfg(target_os = "windows")]
                                 let desc = match lang {
