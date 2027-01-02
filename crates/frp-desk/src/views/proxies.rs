@@ -307,22 +307,26 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                                 ResolvedLanguage::ZhCn => {
                                                                     if inst_running {
                                                                         format!(
-                                                                            "连不上公网端点 {public_addr}，请检查防火墙/安全组或 FRPS 状态"
+                                                                            "连不上公网端点 {public_addr}（{}）",
+                                                                            res.detail
                                                                         )
                                                                     } else {
                                                                         format!(
-                                                                            "连不上公网端点 {public_addr}（当前实例未运行，若端口未监听属正常现象）"
+                                                                            "连不上公网端点 {public_addr}（实例未运行；{}）",
+                                                                            res.detail
                                                                         )
                                                                     }
                                                                 }
                                                                 ResolvedLanguage::EnUs => {
                                                                     if inst_running {
                                                                         format!(
-                                                                            "Cannot connect to public endpoint {public_addr}. Check firewall or FRPS status."
+                                                                            "Cannot connect to {public_addr} ({})",
+                                                                            res.detail
                                                                         )
                                                                     } else {
                                                                         format!(
-                                                                            "Cannot connect to public endpoint {public_addr} (instance is stopped)."
+                                                                            "Cannot connect to {public_addr} (stopped; {})",
+                                                                            res.detail
                                                                         )
                                                                     }
                                                                 }
@@ -394,7 +398,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                                     .success()
                                                                     .tooltip(tip);
                                                             }
-                                                            Some(_) => {
+                                                            Some(res) => {
                                                                 let tip = match lang {
                                                                     ResolvedLanguage::ZhCn => {
                                                                         if proxy.proxy_type
@@ -405,7 +409,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                                             )
                                                                         } else {
                                                                             format!(
-                                                                                "连不上本地端口 {local_addr}，请确认本机服务已启动（点右下角测延迟图标重试）"
+                                                                                "连不上本地端口 {local_addr}（{}）",
+                                                                                res.detail
                                                                             )
                                                                         }
                                                                     }
@@ -418,7 +423,8 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                                                             )
                                                                         } else {
                                                                             format!(
-                                                                                "Cannot connect to {local_addr}. Ensure the local service is running, then click Probe."
+                                                                                "Cannot connect to {local_addr} ({})",
+                                                                                res.detail
                                                                             )
                                                                         }
                                                                     }

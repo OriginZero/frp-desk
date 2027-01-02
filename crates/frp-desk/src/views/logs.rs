@@ -192,7 +192,7 @@ pub fn render(ui: &mut Ui<'_>, app: &mut FrpDeskApp) {
                                 }
                             })
                             .text_size(12)
-                            .line_height(1.55)
+                            .line_height(20)
                             .selectable()
                             .w_fill();
                         });

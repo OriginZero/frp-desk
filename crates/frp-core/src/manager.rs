@@ -688,15 +688,25 @@ impl FrpManager {
             let start = Instant::now();
             let addr_str = format_host_port(&host, port);
             let result = match addr_str.to_socket_addrs() {
-                Ok(mut addrs) => match addrs.next() {
-                    Some(addr) => {
-                        TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms))
+                Ok(addrs) => {
+                    let mut last_err = None;
+                    let mut connected = None;
+                    for addr in addrs {
+                        match TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)) {
+                            Ok(stream) => {
+                                connected = Some(stream);
+                                break;
+                            }
+                            Err(e) => last_err = Some(e),
+                        }
                     }
-                    None => Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "无法解析地址",
-                    )),
-                },
+                    match connected {
+                        Some(stream) => Ok(stream),
+                        None => Err(last_err.unwrap_or_else(|| {
+                            std::io::Error::new(std::io::ErrorKind::InvalidInput, "无法解析地址")
+                        })),
+                    }
+                }
                 Err(e) => Err(e),
             };
             let elapsed = start.elapsed().as_millis() as u64;
